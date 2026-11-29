@@ -172,7 +172,7 @@ async def test_external_climate_start_evaluates_immediately(hass, coord_factory)
             CONF_BATTERY_SOC_ENTITY_ID: "sensor.battery_soc",
         },
     )
-    coordinator.only_cool_when_home = coordinator.allow_away_battery_cooling = True
+    coordinator.only_cool_when_home = True
     await coordinator.async_set_mode(ControlMode.AUTOMATIC)
     await coordinator.async_run_evaluation("initial")
 

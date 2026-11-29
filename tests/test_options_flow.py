@@ -134,28 +134,16 @@ async def test_options_flow_accepts_person_for_comfort_occupancy(hass, mock_entr
     assert result["data"][CONF_OCCUPANCY_ENTITY_ID] == "person.camille"
 
 
-async def test_options_flow_accepts_afternoon_forecast_and_deadline(hass, mock_entry) -> None:
-    from custom_components.home_rules.const import (
-        CONF_AFTERNOON_BATTERY_RESERVE,
-        CONF_AFTERNOON_FORECAST_CONFIG_ENTRY_ID,
-        CONF_AFTERNOON_READY_BY,
-    )
+async def test_options_flow_accepts_solar_recovery_forecast(hass, mock_entry) -> None:
+    from custom_components.home_rules.const import CONF_SOLAR_RECOVERY_FORECAST_CONFIG_ENTRY_ID
 
     result = await hass.config_entries.options.async_init(mock_entry.entry_id)
     user_input = _valid_options_input()
-    user_input.update(
-        {
-            CONF_AFTERNOON_FORECAST_CONFIG_ENTRY_ID: "forecast-entry",
-            CONF_AFTERNOON_READY_BY: "17:30:00",
-            CONF_AFTERNOON_BATTERY_RESERVE: 45,
-        }
-    )
+    user_input[CONF_SOLAR_RECOVERY_FORECAST_CONFIG_ENTRY_ID] = "forecast-entry"
     result = await hass.config_entries.options.async_configure(result["flow_id"], user_input)
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"][CONF_AFTERNOON_FORECAST_CONFIG_ENTRY_ID] == "forecast-entry"
-    assert result["data"][CONF_AFTERNOON_READY_BY] == "17:30:00"
-    assert result["data"][CONF_AFTERNOON_BATTERY_RESERVE] == 45
+    assert result["data"][CONF_SOLAR_RECOVERY_FORECAST_CONFIG_ENTRY_ID] == "forecast-entry"
 
 
 async def test_options_flow_validates_entities(hass, mock_entry) -> None:

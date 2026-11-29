@@ -52,7 +52,12 @@ async def test_dehumidifier_tank_full_repair_follows_sensor(hass, mock_entry) ->
 async def test_setup_removes_retired_controls(hass, mock_entry, hass_storage, forecast) -> None:
     from homeassistant.helpers import entity_registry as er
 
-    from custom_components.home_rules.const import CONF_TEMPERATURE_COOL, DOMAIN, STORAGE_VERSION
+    from custom_components.home_rules.const import (
+        CONF_SOLAR_RECOVERY_FORECAST_CONFIG_ENTRY_ID,
+        CONF_TEMPERATURE_COOL,
+        DOMAIN,
+        STORAGE_VERSION,
+    )
     from custom_components.home_rules.rules import HomeOutput
 
     hass.states.async_set("sensor.forecast", forecast, {"unit_of_measurement": "kWh"})
@@ -68,7 +73,12 @@ async def test_setup_removes_retired_controls(hass, mock_entry, hass_storage, fo
             "afternoon_cooling_hour": 16,
             "afternoon_cooling_enabled": True,
             "afternoon_energy_budget": 6.5,
+            "afternoon_forecast_config_entry_id": "forecast-entry",
+            "afternoon_ready_by": "17:00:00",
+            "afternoon_battery_reserve": 40,
             "battery_full_threshold": 95,
+            "battery_reserve_threshold": 80,
+            "allow_away_battery_cooling": True,
             "pre_cooling_start": "16:00:00",
             "pre_cooling_finish": "17:00:00",
             "temperature_precool": 20,
@@ -107,9 +117,12 @@ async def test_setup_removes_retired_controls(hass, mock_entry, hass_storage, fo
             ("number", "temperature_precool", "temperature_precool"),
             ("number", "battery_discharge_tolerance", "battery_discharge_tolerance"),
             ("number", "battery_full_threshold", "battery_full_threshold"),
+            ("number", "battery_reserve_threshold", "battery_reserve_threshold"),
+            ("number", "afternoon_battery_reserve", "afternoon_battery_reserve"),
             ("number", "afternoon_energy_budget", "afternoon_energy_budget"),
             ("switch", "afternoon_cooling", "afternoon_cooling"),
             ("switch", "afternoon_cooling_enabled", "afternoon_cooling_enabled"),
+            ("switch", "allow_away_battery_cooling", "allow_away_battery_cooling"),
             ("time", "pre_cooling_start", "pre_cooling_start"),
             ("time", "pre_cooling_finish", "pre_cooling_finish"),
         )
@@ -131,7 +144,12 @@ async def test_setup_removes_retired_controls(hass, mock_entry, hass_storage, fo
             "afternoon_cooling_hour",
             "afternoon_cooling_enabled",
             "afternoon_energy_budget",
+            "afternoon_forecast_config_entry_id",
+            "afternoon_ready_by",
+            "afternoon_battery_reserve",
             "battery_full_threshold",
+            "battery_reserve_threshold",
+            "allow_away_battery_cooling",
             "pre_cooling_start",
             "pre_cooling_finish",
             "temperature_precool",
@@ -140,7 +158,10 @@ async def test_setup_removes_retired_controls(hass, mock_entry, hass_storage, fo
             "battery_discharge_tolerance",
         }
     )
-    assert mock_entry.options == {CONF_TEMPERATURE_COOL: 20}
+    assert mock_entry.options == {
+        CONF_TEMPERATURE_COOL: 20,
+        CONF_SOLAR_RECOVERY_FORECAST_CONFIG_ENTRY_ID: "forecast-entry",
+    }
     assert hass_storage[storage_key]["data"]["parameters"] == {CONF_TEMPERATURE_COOL: 21}
     assert hass.states.get("number.home_rules_cool_setpoint").state == "21.0"
     coordinator = mock_entry.runtime_data

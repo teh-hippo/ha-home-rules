@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 
 async def test_entities_register_on_setup(hass, loaded_entry) -> None:
     """All platform entities should be created when the config entry is set up."""
@@ -19,7 +21,6 @@ async def test_entities_register_on_setup(hass, loaded_entry) -> None:
         "switch.home_rules_cooling_enabled",
         "switch.home_rules_dry_mode_enabled",
         "switch.home_rules_only_cool_when_home",
-        "switch.home_rules_allow_away_battery_cooling",
         "switch.home_rules_stop_at_comfort_temperature",
         "switch.home_rules_automatic_target_notifications",
         "button.home_rules_evaluate_now",
@@ -34,8 +35,6 @@ async def test_entities_register_on_setup(hass, loaded_entry) -> None:
     assert hass.states.get("switch.home_rules_cooling_enabled").state == "on"
     assert hass.states.get("switch.home_rules_dry_mode_enabled").state == "on"
     assert hass.states.get("switch.home_rules_only_cool_when_home").state == "off"
-    assert hass.states.get("switch.home_rules_allow_away_battery_cooling").state == "off"
-    assert hass.states.get("switch.home_rules_afternoon_cooling_enabled") is None
     assert hass.states.get("switch.home_rules_stop_at_comfort_temperature").state == "off"
     assert hass.states.get("switch.home_rules_automatic_target_notifications").state == "on"
 
@@ -59,6 +58,18 @@ async def test_control_mode_selection_updates_state(hass, loaded_entry) -> None:
     )
 
     assert hass.states.get("select.home_rules_control_mode").state == "automatic"
+
+
+async def test_decision_attributes_stay_below_recorder_limit(hass, loaded_entry) -> None:
+    for _ in range(12):
+        await loaded_entry.runtime_data.async_run_evaluation("test")
+
+    attributes = hass.states.get("sensor.home_rules_decision").attributes
+    assert len(attributes["recent"]) == 10
+    assert "parameters" not in attributes["recent"][0]
+    assert attributes["recent"][0]["time"] == loaded_entry.runtime_data.recent_evaluations[1]["time"]
+    assert "parameters" in attributes
+    assert len(json.dumps(attributes, separators=(",", ":")).encode()) < 16384
 
 
 async def test_renamed_labels_preserve_registered_entity_ids(hass, mock_entry) -> None:

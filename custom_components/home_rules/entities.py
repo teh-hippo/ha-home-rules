@@ -22,9 +22,10 @@ from . import const as c
 from .coordinator import HomeRulesConfigEntry, HomeRulesCoordinator
 
 _DIAG, _CONF, _TS, _DUR = EntityCategory.DIAGNOSTIC, EntityCategory.CONFIG, SensorDeviceClass.TIMESTAMP, SensorDeviceClass.DURATION
+_RECENT_DECISION_FIELDS = ("time", "trigger", "current", "adjustment", "mode", "reason", "raw_generation", "smoothed_generation", "grid_usage", "temperature", "humidity", "battery_discharge", "battery_soc", "someone_home", "solar_forecast_recovery")
 type Entry = HomeRulesConfigEntry
 type Coord = HomeRulesCoordinator
-_ENTITY_IDS = {"mode": f"sensor.{c.DOMAIN}_mode", "adjustment": f"sensor.{c.DOMAIN}_action", "timer_finishes_at": f"sensor.{c.DOMAIN}_timer_countdown", "temperature_cool": f"number.{c.DOMAIN}_cool_setpoint", "temperature_threshold": f"number.{c.DOMAIN}_temperature_threshold", c.CONF_STOP_AT_COMFORT_TEMPERATURE: f"switch.{c.DOMAIN}_{c.CONF_STOP_AT_COMFORT_TEMPERATURE}", "power_policy": f"select.{c.DOMAIN}_power_policy", c.CONF_ALLOW_AWAY_BATTERY_COOLING: f"switch.{c.DOMAIN}_{c.CONF_ALLOW_AWAY_BATTERY_COOLING}", c.CONF_BATTERY_RESERVE_THRESHOLD: f"number.{c.DOMAIN}_{c.CONF_BATTERY_RESERVE_THRESHOLD}", c.CONF_AFTERNOON_BATTERY_RESERVE: f"number.{c.DOMAIN}_{c.CONF_AFTERNOON_BATTERY_RESERVE}"}
+_ENTITY_IDS = {"mode": f"sensor.{c.DOMAIN}_mode", "adjustment": f"sensor.{c.DOMAIN}_action", "timer_finishes_at": f"sensor.{c.DOMAIN}_timer_countdown", "temperature_cool": f"number.{c.DOMAIN}_cool_setpoint", "temperature_threshold": f"number.{c.DOMAIN}_temperature_threshold", c.CONF_STOP_AT_COMFORT_TEMPERATURE: f"switch.{c.DOMAIN}_{c.CONF_STOP_AT_COMFORT_TEMPERATURE}", "power_policy": f"select.{c.DOMAIN}_power_policy"}
 
 
 def _sensor(key: str, **kwargs: Any) -> SensorEntityDescription: return SensorEntityDescription(key=key, translation_key=key, **kwargs)
@@ -42,7 +43,7 @@ BINARY_SENSORS = (
     BinarySensorEntityDescription(key="solar_available", translation_key="solar_available", entity_category=_DIAG),
     BinarySensorEntityDescription(key="auto_mode", translation_key="auto_mode", entity_category=_DIAG),
 )
-SWITCHES = tuple(SwitchEntityDescription(key=k, translation_key=k, entity_category=_CONF) for k in ("cooling_enabled", "dry_mode_enabled", c.CONF_ONLY_COOL_WHEN_HOME, c.CONF_ALLOW_AWAY_BATTERY_COOLING, c.CONF_STOP_AT_COMFORT_TEMPERATURE, c.CONF_AUTOMATIC_TARGET_NOTIFICATIONS))
+SWITCHES = tuple(SwitchEntityDescription(key=k, translation_key=k, entity_category=_CONF) for k in ("cooling_enabled", "dry_mode_enabled", c.CONF_ONLY_COOL_WHEN_HOME, c.CONF_STOP_AT_COMFORT_TEMPERATURE, c.CONF_AUTOMATIC_TARGET_NOTIFICATIONS))
 
 
 class HomeRulesEntity(CoordinatorEntity[HomeRulesCoordinator]):
@@ -71,7 +72,9 @@ class HomeRulesSensor(HomeRulesEntity, SensorEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
         key = self.entity_description.key
-        if key == "decision": return {**self.coordinator.last_evaluation, "recent": self.coordinator.recent_evaluations[:10]}
+        if key == "decision":
+            recent = [{k: record[k] for k in _RECENT_DECISION_FIELDS if k in record} for record in self.coordinator.recent_evaluations[1:11]]
+            return {**self.coordinator.last_evaluation, "recent": recent}
         return None
 
 
@@ -141,8 +144,6 @@ NUMBERS = tuple(
     for spec in (
         ("temperature_threshold", c.MIN_TEMPERATURE, c.MAX_TEMPERATURE, 0.5, "°C", c.CONF_TEMPERATURE_THRESHOLD, c.DEFAULT_TEMPERATURE_THRESHOLD),
         ("temperature_cool", c.MIN_TEMPERATURE, c.MAX_TEMPERATURE, 0.5, "°C", c.CONF_TEMPERATURE_COOL, c.DEFAULT_TEMPERATURE_COOL),
-        ("battery_reserve_threshold", 0, 100, 1, "%", c.CONF_BATTERY_RESERVE_THRESHOLD, c.DEFAULT_BATTERY_RESERVE_THRESHOLD),
-        ("afternoon_battery_reserve", 0, 100, 1, "%", c.CONF_AFTERNOON_BATTERY_RESERVE, c.DEFAULT_AFTERNOON_BATTERY_RESERVE),
     )
 )
 

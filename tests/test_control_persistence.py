@@ -24,7 +24,6 @@ async def test_power_and_target_controls_persist_across_reload(hass, loaded_entr
     assert hass.states.get("select.home_rules_power_policy").state == "allow_battery_grid"
     assert hass.states.get("switch.home_rules_stop_at_comfort_temperature").state == "on"
     assert hass.states.get("switch.home_rules_automatic_target_notifications").state == "off"
-    assert loaded_entry.runtime_data.afternoon_cooling_enabled is False
 
 
 @pytest.mark.parametrize(

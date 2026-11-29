@@ -9,8 +9,6 @@ async def test_number_entities_register_on_setup(hass, loaded_entry) -> None:
     for entity_id in (
         "number.home_rules_temperature_threshold",
         "number.home_rules_cool_setpoint",
-        "number.home_rules_battery_reserve_threshold",
-        "number.home_rules_afternoon_battery_reserve",
     ):
         assert hass.states.get(entity_id) is not None, f"{entity_id} not found"
 
@@ -23,20 +21,12 @@ async def test_number_entities_register_on_setup(hass, loaded_entry) -> None:
 
 async def test_number_entities_show_default_values(hass, loaded_entry) -> None:
     from custom_components.home_rules.const import (
-        DEFAULT_AFTERNOON_BATTERY_RESERVE,
-        DEFAULT_BATTERY_RESERVE_THRESHOLD,
         DEFAULT_TEMPERATURE_COOL,
         DEFAULT_TEMPERATURE_THRESHOLD,
     )
 
     assert float(hass.states.get("number.home_rules_temperature_threshold").state) == DEFAULT_TEMPERATURE_THRESHOLD
     assert float(hass.states.get("number.home_rules_cool_setpoint").state) == DEFAULT_TEMPERATURE_COOL
-    assert (
-        float(hass.states.get("number.home_rules_battery_reserve_threshold").state) == DEFAULT_BATTERY_RESERVE_THRESHOLD
-    )
-    assert (
-        float(hass.states.get("number.home_rules_afternoon_battery_reserve").state) == DEFAULT_AFTERNOON_BATTERY_RESERVE
-    )
     for entity_id in ("number.home_rules_temperature_threshold", "number.home_rules_cool_setpoint"):
         attributes = hass.states.get(entity_id).attributes
         assert attributes["min"] == 16

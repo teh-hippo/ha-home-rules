@@ -43,6 +43,8 @@ Switch to **Automatic** once you are happy with decisions and want the integrati
   Cool/Dry mode changes do not reset that tolerance.
 - **Solar with battery/grid run-on**: starts require the same solar and temperature conditions as Solar only.
   An existing solar-started run can continue on battery/grid for the configurable **Solar run-on allowance**, default **60 minutes**, after the paid-power tolerance period.
+  When a **Solar recovery forecast** is selected, the longer run-on is allowed only if Forecast.Solar predicts generation above the Cool threshold before the allowance expires.
+  Missing or insufficient recovery forecast data stops the run after the normal paid-power tolerance.
   The allowance preserves the current Cool/Dry mode and cannot start a fresh run.
   Brief solar recoveries do not reset its deadline; sufficient free solar must recover for at least the tolerance period (or one evaluation interval when tolerance is zero).
   Setting the allowance to zero disables run-on.
@@ -82,42 +84,20 @@ Turning **Cooling Enabled** off stops existing automatic cooling and prevents ne
 Turning **Dry Mode Enabled** off during automatic Dry switches to Cool if eligible, otherwise stops the run.
 Manual Dry remains allowed.
 
-Two independent switches control occupancy-aware starts:
-
-- **Only Cool When Home** requires the optional **Comfort occupancy** entity to be home before an automatic cooling or drying start.
+**Only Cool When Home** requires the optional **Comfort occupancy** entity to be home before an automatic cooling or drying start.
   It defaults to Home Assistant's `zone.home` aggregate, or it can be a person or device tracker so only a specific occupant authorises normal cooling.
   Arrivals and departures are evaluated on the next poll.
-  A departure stops an automatic run unless it is covered by the full-battery exception.
+  A departure stops an automatic run.
   Manual cooling is not blocked.
-- **Allow Away Cooling at Full Battery** permits an automatic cooling start while the house is empty once the configured battery state of charge reaches **Battery Full Threshold** (default 100%).
-  The run remains authorised until the battery reaches **Battery Reserve** (default 80%), the room reaches its target, or existing safety conditions stop it.
-  The reserve prevents a 99% reading immediately cancelling a run that started at 100%; Home Rules must see the full threshold again before a later away run can start.
-  This switch has no effect unless Only Cool When Home is enabled.
-
-Select a percentage battery state-of-charge sensor in options to use the full-battery exception.
-Away battery-authorised cooling requires no net grid import at start and retains the configured paid-power tolerance for grid use during the run.
 The existing 100 W battery-power noise floor is fixed.
 Presence alone does not authorise a fresh battery or grid start; ordinary home-present starts still follow Automatic Power Use and require its normal solar conditions.
 
 Existing comfort and ideal temperatures are preserved.
 Supported earlier releases migrate saved settings automatically during an upgrade.
 
-**Afternoon comfort planning.** This is automatically active when a Forecast.Solar config entry is selected.
-It selects a cooling window before the configured deadline (default 17:00); there is no separate enable switch.
-Home Rules reads Forecast.Solar's cached time series; it does not force an upstream refresh.
-It uses a fixed conservative 6.1 kWh requirement to choose the latest remaining one-hour window that can cover about 5.5 kW of aircon plus ordinary house load.
-If Forecast.Solar is not configured, Home Rules raises a repair and continues normal real-time cooling.
-
-The forecast only selects a window.
-Live generation, grid and battery sensors still authorise each evaluation.
-While the selected comfort occupant is away, the policy prioritises battery charging and blocks a new battery-backed start until the existing full-battery away exception's conditions are met.
-While someone is home, a late comfort top-up can use the battery down to the separate **Afternoon Battery Reserve**, default 40%, and stops at Comfort Temperature rather than chasing Ideal Temperature.
-This reserve applies only to the forecast-selected afternoon window; it does not change GoodWe export or inverter reserve settings.
-
-An existing run may bridge a solar interruption for no longer than the existing paid-power tolerance when Forecast.Solar predicts recovery during that interval.
-Sustained grid import, missing live battery/occupancy data, no forecast recovery or a breached reserve stops the afternoon policy.
-Missing or malformed forecast data prevents an afternoon start and is reported in the decision sensor.
-The policy is off by default and should be observed in Monitor mode before enabling Automatic control.
+Forecast.Solar is optional and advisory to the run-on policy.
+It is queried only during an existing automatic run after live power falls below the free-solar condition.
+It never starts cooling, schedules a cooling window, or changes GoodWe/inverter reserve settings.
 
 **Battery power (optional).** Select a battery power sensor in options to detect discharge.
 Battery discharge readings up to 100 W are treated as noise.

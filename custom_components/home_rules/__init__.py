@@ -19,7 +19,12 @@ _RETIRED_CONFIG_KEYS = frozenset(
         "afternoon_cooling_hour",
         "afternoon_cooling_enabled",
         "afternoon_energy_budget",
+        "afternoon_forecast_config_entry_id",
+        "afternoon_ready_by",
+        "afternoon_battery_reserve",
         "battery_full_threshold",
+        "battery_reserve_threshold",
+        "allow_away_battery_cooling",
         "pre_cooling_start",
         "pre_cooling_finish",
         "temperature_precool",
@@ -35,9 +40,12 @@ _RETIRED_ENTITIES = (
     ("number", "temperature_precool"),
     ("number", "battery_discharge_tolerance"),
     ("number", "battery_full_threshold"),
+    ("number", "battery_reserve_threshold"),
+    ("number", "afternoon_battery_reserve"),
     ("number", "afternoon_energy_budget"),
     ("switch", "afternoon_cooling"),
     ("switch", "afternoon_cooling_enabled"),
+    ("switch", "allow_away_battery_cooling"),
     ("time", "pre_cooling_start"),
     ("time", "pre_cooling_finish"),
 )
@@ -94,6 +102,8 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         return False
     if entry.version < HomeRulesConfigFlow.VERSION:
         options = {key: value for key, value in entry.options.items() if key not in _RETIRED_CONFIG_KEYS}
+        if forecast_entry := entry.options.get("afternoon_forecast_config_entry_id"):
+            options[c.CONF_SOLAR_RECOVERY_FORECAST_CONFIG_ENTRY_ID] = forecast_entry
         if _LEGACY_REACTIVATE_DELAY in entry.options:
             options[c.CONF_REACTIVATE_DELAY_MINUTES] = (
                 float(entry.options[_LEGACY_REACTIVATE_DELAY])
@@ -104,6 +114,7 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         for platform, key in _RETIRED_ENTITIES:
             if entity_id := registry.async_get_entity_id(platform, c.DOMAIN, f"{entry.entry_id}_{key}"):
                 registry.async_remove(entity_id)
+        ir.async_delete_issue(hass, c.DOMAIN, f"{entry.entry_id}_afternoon_forecast_missing")
         hass.config_entries.async_update_entry(
             entry,
             data={key: value for key, value in entry.data.items() if key not in _RETIRED_CONFIG_KEYS},
