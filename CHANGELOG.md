@@ -1,6 +1,19 @@
 # CHANGELOG
 
 
+## v4.11.0 (2026-11-29)
+
+### Bug Fixes
+
+- Restrict comfort prompts to arrivals
+  ([`07fe280`](https://github.com/teh-hippo/ha-home-rules/commit/07fe280515ba6d166a8ed227f317a82a541e232e))
+
+### Features
+
+- Simplify solar cooling policy
+  ([`dda369a`](https://github.com/teh-hippo/ha-home-rules/commit/dda369a6c81df3b8e1ed0042e545565326159015))
+
+
 ## v4.10.3 (2026-11-29)
 
 ### Bug Fixes
