@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import json
-
-
 async def test_entities_register_on_setup(hass, loaded_entry) -> None:
     """All platform entities should be created when the config entry is set up."""
     entity_ids = [
@@ -37,7 +34,7 @@ async def test_entities_register_on_setup(hass, loaded_entry) -> None:
     assert hass.states.get("switch.home_rules_dry_mode_enabled").state == "on"
     assert hass.states.get("switch.home_rules_only_cool_when_home").state == "off"
     assert hass.states.get("switch.home_rules_allow_away_battery_cooling").state == "off"
-    assert hass.states.get("switch.home_rules_afternoon_cooling_enabled").state == "off"
+    assert hass.states.get("switch.home_rules_afternoon_cooling_enabled") is None
     assert hass.states.get("switch.home_rules_stop_at_comfort_temperature").state == "off"
     assert hass.states.get("switch.home_rules_automatic_target_notifications").state == "on"
 
