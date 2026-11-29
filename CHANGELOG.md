@@ -1,6 +1,25 @@
 # CHANGELOG
 
 
+## v4.10.0 (2026-11-29)
+
+### Features
+
+- Simplify afternoon comfort planning
+  ([`72e6753`](https://github.com/teh-hippo/ha-home-rules/commit/72e6753d80f6129c5d41f3a053ab7365e3b0f444))
+
+### Testing
+
+- Expect removed afternoon switch
+  ([`14fea8c`](https://github.com/teh-hippo/ha-home-rules/commit/14fea8c260d958d3d687aa023119cbd9096d53f9))
+
+- Finish removed afternoon entity expectations
+  ([`f185057`](https://github.com/teh-hippo/ha-home-rules/commit/f185057198a74d8cf474c054b03c7bcc640c451f))
+
+- Format removed afternoon entity test
+  ([`dd65211`](https://github.com/teh-hippo/ha-home-rules/commit/dd6521144eaf99caa736d65ecdac7c5b85fc6764))
+
+
 ## v4.9.4 (2026-11-29)
 
 ### Bug Fixes
