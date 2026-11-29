@@ -1,6 +1,14 @@
 # CHANGELOG
 
 
+## v4.9.0 (2026-11-29)
+
+### Features
+
+- Add full aircon status live activity
+  ([`859efcd`](https://github.com/teh-hippo/ha-home-rules/commit/859efcddd85cb552cbe70cb476f773d2740b1232))
+
+
 ## v4.8.0 (2026-11-29)
 
 ### Features
