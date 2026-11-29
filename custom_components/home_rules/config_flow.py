@@ -99,6 +99,7 @@ class HomeRulesOptionsFlow(OptionsFlow):
         notify_services = {f"notify.{name}" for name in self.hass.services.async_services_for_domain("notify")}
         if current_notify := str(cur.get(c.CONF_NOTIFICATION_SERVICE, "")).strip(): notify_services.add(current_notify)
         if current_comfort_notify := str(cur.get(c.CONF_COMFORT_NOTIFICATION_SERVICE, "")).strip(): notify_services.add(current_comfort_notify)
+        for service in cur.get(c.CONF_FULL_STATUS_NOTIFICATION_SERVICES, []): notify_services.add(str(service))
         notify_options = cast(list[SelectOptionDict], [{"label": "Disabled", "value": ""}] + [{"label": service, "value": service} for service in sorted(notify_services)])
         schema: dict[Any, Any] = {vol.Required(key, default=cur.get(key, self.config_entry.data.get(key, ""))): _ENTITY_SELECTORS[key] for key in _OPTIONS_ENTITY_FIELDS}
         schema.update({vol.Optional(key, description={"suggested_value": cur[key]} if cur.get(key) else None): _ENTITY_SELECTORS[key] for key in c.OPTIONAL_ENTITY_KEYS})
@@ -110,4 +111,5 @@ class HomeRulesOptionsFlow(OptionsFlow):
         schema[vol.Optional(c.CONF_NOTIFICATION_SERVICE, default=cur.get(c.CONF_NOTIFICATION_SERVICE, ""))] = selector.SelectSelector(selector.SelectSelectorConfig(options=notify_options))
         comfort_default = str(cur.get(c.CONF_COMFORT_NOTIFICATION_SERVICE, "notify.family" if "notify.family" in notify_services else cur.get(c.CONF_NOTIFICATION_SERVICE, "")))
         schema[vol.Optional(c.CONF_COMFORT_NOTIFICATION_SERVICE, default=comfort_default)] = selector.SelectSelector(selector.SelectSelectorConfig(options=notify_options))
+        schema[vol.Optional(c.CONF_FULL_STATUS_NOTIFICATION_SERVICES, default=list(cur.get(c.CONF_FULL_STATUS_NOTIFICATION_SERVICES, [])))] = selector.SelectSelector(selector.SelectSelectorConfig(options=notify_options, multiple=True))
         return self.async_show_form(step_id="init", data_schema=vol.Schema(schema), errors=errors)

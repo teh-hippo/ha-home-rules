@@ -377,6 +377,82 @@ async def test_live_activity_uses_one_countdown_and_clears_at_off(hass, coord_fa
     assert len(clears) == 1
 
 
+async def test_full_status_enriches_only_selected_recipient(hass, coord_factory, virtual_climates) -> None:
+    from pytest_homeassistant.common import async_mock_service
+
+    from custom_components.home_rules.const import (
+        CONF_COMFORT_NOTIFICATION_SERVICE,
+        CONF_FULL_STATUS_NOTIFICATION_SERVICES,
+        NOTIFICATION_TAG_TIMER,
+    )
+    from custom_components.home_rules.rules import HomeOutput
+
+    family = async_mock_service(hass, "notify", "family")
+    hippo = async_mock_service(hass, "notify", "mobile_app_hippo16s")
+    (climate,) = await virtual_climates()
+    hass.states.async_set("sensor.battery_soc", "83", {"unit_of_measurement": "%"})
+    coordinator = await coord_factory(
+        climate_entity=climate.entity_id,
+        temperature="26",
+        options={
+            CONF_COMFORT_NOTIFICATION_SERVICE: "notify.family",
+            CONF_FULL_STATUS_NOTIFICATION_SERVICES: ["notify.mobile_app_hippo16s"],
+        },
+        extra_data={"battery_soc_entity_id": "sensor.battery_soc"},
+    )
+    hass.states.async_set(climate.entity_id, "cool")
+    await coordinator.async_run_evaluation("startup")
+    assert coordinator.data.adjustment is HomeOutput.TIMER
+
+    compact = [call for call in family if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_TIMER]
+    full = [call for call in hippo if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_TIMER]
+    assert len(compact) == 1
+    assert compact[0].data["title"] == "Aircon timer"
+    assert len(full) == 1
+    assert full[0].data["title"] == "Aircon status"
+    assert full[0].data["message"] == "Cool · Room 26°C · Battery 83%"
+    assert full[0].data["data"]["chronometer"] is True
+
+    await coordinator.async_run_evaluation("poll")
+    assert len([call for call in hippo if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_TIMER]) == 2
+
+
+async def test_full_status_activity_tracks_automatic_run(hass, coord_factory, virtual_climates) -> None:
+    from pytest_homeassistant.common import async_mock_service
+
+    from custom_components.home_rules.const import (
+        CONF_FULL_STATUS_NOTIFICATION_SERVICES,
+        NOTIFICATION_TAG_TIMER,
+        ControlMode,
+    )
+    from custom_components.home_rules.rules import HomeOutput
+
+    hippo = async_mock_service(hass, "notify", "mobile_app_hippo16s")
+    (climate,) = await virtual_climates()
+    coordinator = await coord_factory(
+        climate_entity=climate.entity_id,
+        options={CONF_FULL_STATUS_NOTIFICATION_SERVICES: ["notify.mobile_app_hippo16s"]},
+    )
+    await coordinator.async_set_mode(ControlMode.AUTOMATIC)
+    await coordinator.async_run_evaluation("startup")
+    assert coordinator.data.adjustment is HomeOutput.COOL
+
+    full = [call for call in hippo if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_TIMER]
+    assert len(full) == 1
+    assert full[0].data["title"] == "Aircon status"
+    assert "chronometer" not in full[0].data["data"]
+
+    await hass.services.async_call("climate", "turn_off", {"entity_id": climate.entity_id}, blocking=True)
+    await hass.async_block_till_done()
+    completion = [
+        call
+        for call in hippo
+        if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_TIMER and call.data.get("message") == "Aircon off"
+    ]
+    assert len(completion) == 1
+    assert "actions" not in completion[0].data["data"]
+
+
 async def test_live_activity_migrates_to_new_comfort_service(hass, coord_factory, virtual_climates) -> None:
     from datetime import timedelta
 

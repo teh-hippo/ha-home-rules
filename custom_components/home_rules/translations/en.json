@@ -64,7 +64,8 @@
           "smoothing_window": "Smoothing window (evaluations)",
           "grid_invert": "Grid sensor reports export as positive (invert sign)",
           "notification_service": "Diagnostics notification service (optional)",
-          "comfort_notification_service": "Comfort prompts and aircon timer service (optional)"
+          "comfort_notification_service": "Comfort prompts and aircon timer service (optional)",
+          "full_status_notification_services": "Full aircon status Live Activity recipients (optional)"
         }
       }
     }
