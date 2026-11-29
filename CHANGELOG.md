@@ -1,6 +1,14 @@
 # CHANGELOG
 
 
+## v4.8.0 (2026-11-29)
+
+### Features
+
+- Align and extend aircon timers
+  ([`83649b5`](https://github.com/teh-hippo/ha-home-rules/commit/83649b5e971a50705ac45e843c621de1c34cd777))
+
+
 ## v4.7.1 (2026-11-29)
 
 ### Bug Fixes
