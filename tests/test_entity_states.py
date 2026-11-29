@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+
 async def test_entities_register_on_setup(hass, loaded_entry) -> None:
     """All platform entities should be created when the config entry is set up."""
     entity_ids = [
