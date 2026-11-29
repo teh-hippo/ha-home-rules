@@ -1,6 +1,14 @@
 # CHANGELOG
 
 
+## v4.6.1 (2026-11-29)
+
+### Bug Fixes
+
+- Wait for climate state after comfort approval
+  ([`008100c`](https://github.com/teh-hippo/ha-home-rules/commit/008100cc3cd1ed6f6557f9c24fffa4af87b6a3d2))
+
+
 ## v4.6.0 (2026-11-29)
 
 ### Chores
