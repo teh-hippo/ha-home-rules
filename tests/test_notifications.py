@@ -396,8 +396,11 @@ async def test_live_activity_uses_one_countdown_and_clears_at_off(hass, coord_fa
         and call.data["data"].get("live_update") is True
     ]
     assert len(live_updates) == 1
-    assert 1 <= live_updates[0].data["data"]["when"] <= 3600
-    assert live_updates[0].data["data"]["when_relative"] is True
+    deadline = coordinator.data.timer_finishes_at
+    assert deadline is not None
+    assert live_updates[0].data["data"]["when"] == int(deadline.timestamp())
+    assert live_updates[0].data["data"]["when_relative"] is False
+    assert live_updates[0].data["data"]["notification_icon_color"] == "#F9A825"
 
     await hass.services.async_call("climate", "turn_off", {"entity_id": climate.entity_id}, blocking=True)
     await hass.async_block_till_done()
@@ -440,11 +443,12 @@ async def test_full_status_enriches_only_selected_recipient(hass, coord_factory,
     compact = [call for call in family if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_TIMER]
     full = [call for call in hippo if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_TIMER]
     assert len(compact) == 1
-    assert compact[0].data["title"] == "Aircon timer"
+    assert compact[0].data["title"] == "Aircon"
     assert len(full) == 1
-    assert full[0].data["title"] == "Aircon status"
+    assert full[0].data["title"] == "Aircon"
     assert full[0].data["message"] == "Cool · Room 26°C · Battery 83%"
     assert full[0].data["data"]["chronometer"] is True
+    assert full[0].data["data"]["notification_icon_color"] == "#03A9F4"
 
     await coordinator.async_run_evaluation("poll")
     assert len([call for call in hippo if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_TIMER]) == 2
@@ -472,7 +476,7 @@ async def test_full_status_activity_tracks_automatic_run(hass, coord_factory, vi
 
     full = [call for call in hippo if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_TIMER]
     assert len(full) == 1
-    assert full[0].data["title"] == "Aircon status"
+    assert full[0].data["title"] == "Aircon"
     assert "chronometer" not in full[0].data["data"]
 
     await hass.services.async_call("climate", "turn_off", {"entity_id": climate.entity_id}, blocking=True)

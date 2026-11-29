@@ -460,7 +460,7 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
                 self._live_activity_completed_at = dt_util.utcnow()
                 self._live_activity_mode = "complete"
                 if await self._send_notification({
-                    "title": "Aircon timer",
+                    "title": "Aircon",
                     "message": f"Timer complete · Aircon off · Room {self._temperature_status(home)} · Battery {self._battery_status(home)}",
                     "data": {
                         "tag": c.NOTIFICATION_TAG_TIMER,
@@ -498,18 +498,18 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             return
         if self._live_activity_active and self._live_activity_service != service:
             await self._clear_notification(c.NOTIFICATION_TAG_TIMER, service=self._live_activity_service)
-        remaining = max(1, int((timer - dt_util.utcnow()).total_seconds()))
+        color = "#F9A825" if timer is not None else "#03A9F4"
         data = {
-            "title": "Aircon timer",
+            "title": "Aircon",
             "message": f"{mode.title()} running",
             "data": {
                 "tag": c.NOTIFICATION_TAG_TIMER,
                 "live_update": True,
                 "chronometer": True,
-                "when": remaining,
-                "when_relative": True,
+                "when": int(timer.timestamp()),
+                "when_relative": False,
                 "notification_icon": "mdi:air-conditioner",
-                "notification_icon_color": "#03A9F4",
+                "notification_icon_color": color,
                 "silent": self._live_activity_active,
                 "actions": [{"action": c.ACTION_TIMER_EXTEND, "title": f"Extend {c.TIMER_EXTENSION_MINUTES} min"}],
             },
@@ -529,23 +529,22 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             mode = home.aircon_mode.value.title()
             temperature = f"{home.temperature:g}°C" if home.temperature_available and home.temperature is not None else "unknown"
             battery = f"{home.battery_soc:g}%" if home.battery_soc is not None else "unknown"
-            remaining = max(1, int((timer - dt_util.utcnow()).total_seconds())) if timer is not None else None
             details: dict[str, Any] = {
-                "title": "Aircon status",
+                "title": "Aircon",
                 "message": f"{mode} · Room {temperature} · Battery {battery}",
                 "data": {
                     "tag": c.NOTIFICATION_TAG_TIMER,
                     "live_update": True,
                     "notification_icon": "mdi:air-conditioner",
-                    "notification_icon_color": "#03A9F4",
+                    "notification_icon_color": {"cool": "#03A9F4", "dry": "#26A69A"}.get(home.aircon_mode.value, "#F9A825"),
                     "silent": was_active,
                 },
             }
             if timer is not None:
                 details["data"] |= {
                     "chronometer": True,
-                    "when": remaining,
-                    "when_relative": True,
+                    "when": int(timer.timestamp()),
+                    "when_relative": False,
                     "actions": [{"action": c.ACTION_TIMER_EXTEND, "title": f"Extend {c.TIMER_EXTENSION_MINUTES} min"}],
                 }
             for service in services: await self._send_notification(details, service)
@@ -554,7 +553,7 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         if self._full_status_completed_at is None:
             self._full_status_completed_at = dt_util.utcnow()
             completion = {
-                "title": "Aircon status",
+                "title": "Aircon",
                 "message": f"Aircon off · Room {self._temperature_status(home)} · Battery {self._battery_status(home)}",
                 "data": {
                     "tag": c.NOTIFICATION_TAG_TIMER,
