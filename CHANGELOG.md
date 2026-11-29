@@ -1,6 +1,14 @@
 # CHANGELOG
 
 
+## v4.9.4 (2026-11-29)
+
+### Bug Fixes
+
+- Respect cooldown before comfort prompts
+  ([`4184d41`](https://github.com/teh-hippo/ha-home-rules/commit/4184d41b96f63c97efeaab1259bdb1448985ac54))
+
+
 ## v4.9.3 (2026-11-29)
 
 ### Bug Fixes
