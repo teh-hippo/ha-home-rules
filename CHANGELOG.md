@@ -1,6 +1,14 @@
 # CHANGELOG
 
 
+## v4.9.2 (2026-11-29)
+
+### Bug Fixes
+
+- Recover delayed comfort approval state
+  ([`d842289`](https://github.com/teh-hippo/ha-home-rules/commit/d84228977221bec44bf0e5a275049c7d2fce5864))
+
+
 ## v4.9.1 (2026-11-29)
 
 ### Bug Fixes
