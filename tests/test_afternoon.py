@@ -32,6 +32,22 @@ from custom_components.home_rules.rules import (
 )
 
 
+async def test_missing_forecast_creates_repair_but_preserves_normal_start(hass, coord_factory) -> None:
+    from homeassistant.helpers import issue_registry as ir
+
+    from custom_components.home_rules.const import DOMAIN, ISSUE_AFTERNOON_FORECAST_MISSING
+
+    coordinator = await coord_factory()
+    await coordinator.async_run_evaluation("poll")
+
+    issue = ir.async_get(hass).async_get_issue(
+        DOMAIN, f"{coordinator.config_entry.entry_id}_{ISSUE_AFTERNOON_FORECAST_MISSING}"
+    )
+    assert issue is not None
+    assert coordinator.afternoon_cooling_enabled is False
+    assert coordinator.last_evaluation["adjustment"] in ("Cool", "No Change")
+
+
 def _params(**changes: object) -> RuleParameters:
     values = {
         "generation_cool_threshold": 5500,

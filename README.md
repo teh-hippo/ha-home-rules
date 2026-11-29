@@ -102,10 +102,11 @@ Presence alone does not authorise a fresh battery or grid start; ordinary home-p
 Existing comfort and ideal temperatures are preserved.
 Supported earlier releases migrate saved settings automatically during an upgrade.
 
-**Afternoon comfort planning (optional).** Turn on **Afternoon Comfort Cooling** to select a cooling window before the configured deadline (default 17:00) using a Forecast.Solar config entry.
+**Afternoon comfort planning.** This is automatically active when a Forecast.Solar config entry is selected.
+It selects a cooling window before the configured deadline (default 17:00); there is no separate enable switch.
 Home Rules reads Forecast.Solar's cached time series; it does not force an upstream refresh.
-It chooses the latest remaining one-hour window that can cover the configured **Afternoon Cooling Energy Budget**, default 6.1 kWh.
-The budget is a conservative starting value for about 5.5 kW of aircon plus ordinary house load.
+It uses a fixed conservative 6.1 kWh requirement to choose the latest remaining one-hour window that can cover about 5.5 kW of aircon plus ordinary house load.
+If Forecast.Solar is not configured, Home Rules raises a repair and continues normal real-time cooling.
 
 The forecast only selects a window.
 Live generation, grid and battery sensors still authorise each evaluation.

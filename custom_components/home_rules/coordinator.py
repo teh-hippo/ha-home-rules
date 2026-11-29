@@ -119,18 +119,18 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
                 self._parameters[c.CONF_TEMPERATURE_COOL] = value
             elif key == c.CONF_TEMPERATURE_COOL and value > parameters.temperature_threshold:
                 self._parameters[c.CONF_TEMPERATURE_THRESHOLD] = value
-        if key in (c.CONF_BATTERY_FULL_THRESHOLD, c.CONF_BATTERY_RESERVE_THRESHOLD):
-            candidate = replace(self.parameters, battery_full_threshold=value) if key == c.CONF_BATTERY_FULL_THRESHOLD else replace(self.parameters, battery_reserve_threshold=value)
+        if key == c.CONF_BATTERY_RESERVE_THRESHOLD:
+            candidate = replace(self.parameters, battery_reserve_threshold=value)
             if not candidate.battery_range_valid: raise ServiceValidationError(translation_domain=c.DOMAIN, translation_key="invalid_battery_range")
-        if key in (c.CONF_AFTERNOON_ENERGY_BUDGET, c.CONF_AFTERNOON_BATTERY_RESERVE):
-            candidate = replace(self.parameters, afternoon_energy_budget=value) if key == c.CONF_AFTERNOON_ENERGY_BUDGET else replace(self.parameters, afternoon_battery_reserve=value)
+        if key == c.CONF_AFTERNOON_BATTERY_RESERVE:
+            candidate = replace(self.parameters, afternoon_battery_reserve=value)
             if not candidate.afternoon_range_valid: raise ServiceValidationError(translation_domain=c.DOMAIN, translation_key="invalid_afternoon_range")
         self._parameters[key] = value; await self._save_state(); self.async_update_listeners()
 
     @property
     def parameters(self) -> RuleParameters:
         g, o = self.get_parameter, self.config_entry.options
-        return RuleParameters(g(c.CONF_GENERATION_COOL_THRESHOLD, c.DEFAULT_GENERATION_COOL_THRESHOLD), g(c.CONF_GENERATION_DRY_THRESHOLD, c.DEFAULT_GENERATION_DRY_THRESHOLD), g(c.CONF_TEMPERATURE_THRESHOLD, c.DEFAULT_TEMPERATURE_THRESHOLD), c.DRY_MODE_HUMIDITY_CUTOFF, self.dry_mode_enabled, int(o.get(c.CONF_GRID_USAGE_DELAY, c.DEFAULT_GRID_USAGE_DELAY)), float(o.get(c.CONF_REACTIVATE_DELAY_MINUTES, c.DEFAULT_REACTIVATE_DELAY_MINUTES)), g(c.CONF_TEMPERATURE_COOL, c.DEFAULT_TEMPERATURE_COOL), self.stop_at_comfort_temperature, solar_run_on_minutes=float(o.get(c.CONF_SOLAR_RUN_ON_MINUTES, c.DEFAULT_SOLAR_RUN_ON_MINUTES)), evaluation_interval=float(o.get(c.CONF_EVAL_INTERVAL, c.DEFAULT_EVAL_INTERVAL)), battery_full_threshold=g(c.CONF_BATTERY_FULL_THRESHOLD, c.DEFAULT_BATTERY_FULL_THRESHOLD), battery_reserve_threshold=g(c.CONF_BATTERY_RESERVE_THRESHOLD, c.DEFAULT_BATTERY_RESERVE_THRESHOLD), afternoon_energy_budget=g(c.CONF_AFTERNOON_ENERGY_BUDGET, c.DEFAULT_AFTERNOON_ENERGY_BUDGET), afternoon_battery_reserve=g(c.CONF_AFTERNOON_BATTERY_RESERVE, c.DEFAULT_AFTERNOON_BATTERY_RESERVE))
+        return RuleParameters(g(c.CONF_GENERATION_COOL_THRESHOLD, c.DEFAULT_GENERATION_COOL_THRESHOLD), g(c.CONF_GENERATION_DRY_THRESHOLD, c.DEFAULT_GENERATION_DRY_THRESHOLD), g(c.CONF_TEMPERATURE_THRESHOLD, c.DEFAULT_TEMPERATURE_THRESHOLD), c.DRY_MODE_HUMIDITY_CUTOFF, self.dry_mode_enabled, int(o.get(c.CONF_GRID_USAGE_DELAY, c.DEFAULT_GRID_USAGE_DELAY)), float(o.get(c.CONF_REACTIVATE_DELAY_MINUTES, c.DEFAULT_REACTIVATE_DELAY_MINUTES)), g(c.CONF_TEMPERATURE_COOL, c.DEFAULT_TEMPERATURE_COOL), self.stop_at_comfort_temperature, solar_run_on_minutes=float(o.get(c.CONF_SOLAR_RUN_ON_MINUTES, c.DEFAULT_SOLAR_RUN_ON_MINUTES)), evaluation_interval=float(o.get(c.CONF_EVAL_INTERVAL, c.DEFAULT_EVAL_INTERVAL)), battery_full_threshold=c.DEFAULT_BATTERY_FULL_THRESHOLD, battery_reserve_threshold=g(c.CONF_BATTERY_RESERVE_THRESHOLD, c.DEFAULT_BATTERY_RESERVE_THRESHOLD), afternoon_energy_budget=c.DEFAULT_AFTERNOON_ENERGY_BUDGET, afternoon_battery_reserve=g(c.CONF_AFTERNOON_BATTERY_RESERVE, c.DEFAULT_AFTERNOON_BATTERY_RESERVE))
 
     async def async_set_mode(self, mode: c.ControlMode) -> None: self.control_mode = mode; await self._save_state()
     async def async_set_power_policy(self, policy: c.PowerPolicy) -> None: self.power_policy = policy; self._session.tolerated = 0; await self._save_state()
@@ -144,7 +144,9 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         self.cooling_enabled, self.dry_mode_enabled = bool(controls.get("cooling_enabled", True)), bool(controls.get(c.CONF_DRY_MODE_ENABLED, True))
         self.only_cool_when_home = bool(controls.get(c.CONF_ONLY_COOL_WHEN_HOME, False))
         self.allow_away_battery_cooling = bool(controls.get(c.CONF_ALLOW_AWAY_BATTERY_COOLING, False))
-        self.afternoon_cooling_enabled = bool(controls.get(c.CONF_AFTERNOON_COOLING_ENABLED, False))
+        self.afternoon_cooling_enabled = bool(self.config_entry.options.get(c.CONF_AFTERNOON_FORECAST_CONFIG_ENTRY_ID))
+        if self.afternoon_cooling_enabled: self._clear_issue(c.ISSUE_AFTERNOON_FORECAST_MISSING)
+        else: self._create_issue(c.ISSUE_AFTERNOON_FORECAST_MISSING, {})
         self.stop_at_comfort_temperature = bool(controls.get(c.CONF_STOP_AT_COMFORT_TEMPERATURE, self.config_entry.options.get(c.CONF_MANUAL_COOLING_BEHAVIOUR) == "stop"))
         self.automatic_target_notifications = bool(controls.get(c.CONF_AUTOMATIC_TARGET_NOTIFICATIONS, True))
         last = session.get("last")
@@ -660,7 +662,10 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
 
     async def _afternoon_context(self, params: RuleParameters) -> AfternoonContext:
         context = AfternoonContext()
-        if not self.afternoon_cooling_enabled: return context
+        if not self.afternoon_cooling_enabled:
+            self._create_issue(c.ISSUE_AFTERNOON_FORECAST_MISSING, {})
+            return context
+        self._clear_issue(c.ISSUE_AFTERNOON_FORECAST_MISSING)
         local_now = dt_util.now()
         try: ready_by = time.fromisoformat(str(self.config_entry.options.get(c.CONF_AFTERNOON_READY_BY, c.DEFAULT_AFTERNOON_READY_BY)))
         except ValueError: ready_by = time.fromisoformat(c.DEFAULT_AFTERNOON_READY_BY)
@@ -920,7 +925,7 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
     async def _save_state(self) -> None:
         session = asdict(self._session); session["last"] = self._session.last.value if self._session.last else None
         history_size = max(1, int(self.config_entry.options.get(c.CONF_SMOOTHING_WINDOW, c.DEFAULT_SMOOTHING_WINDOW)))
-        await self._store.async_save({"controls": {"mode": self.control_mode.value, c.CONF_POWER_POLICY: self.power_policy.value, "cooling_enabled": self.cooling_enabled, c.CONF_DRY_MODE_ENABLED: self.dry_mode_enabled, c.CONF_ONLY_COOL_WHEN_HOME: self.only_cool_when_home, c.CONF_ALLOW_AWAY_BATTERY_COOLING: self.allow_away_battery_cooling, c.CONF_AFTERNOON_COOLING_ENABLED: self.afternoon_cooling_enabled, c.CONF_STOP_AT_COMFORT_TEMPERATURE: self.stop_at_comfort_temperature, c.CONF_AUTOMATIC_TARGET_NOTIFICATIONS: self.automatic_target_notifications}, "session": session, "auto_mode": self._auto_mode, "last_changed": self._last_changed, "recent_evaluations": list(self._recent)[:history_size], "aircon_run_started_at": self._aircon_run_started_at and self._aircon_run_started_at.isoformat(), "aircon_timer_finishes_at": self._aircon_timer_finishes_at and self._aircon_timer_finishes_at.isoformat(), "aircon_timer_aligned": self._aircon_timer_aligned, "target_notified": self._target_notified, "manual_target_armed": self._manual_target_armed, "comfort_prompt_sent": self._comfort_prompt_sent, "comfort_prompt_service": self._comfort_prompt_service, "comfort_action_pending": self._comfort_action_pending, "live_activity_active": self._live_activity_active, "live_activity_mode": self._live_activity_mode, "live_activity_service": self._live_activity_service, "live_activity_completed_at": self._live_activity_completed_at and self._live_activity_completed_at.isoformat(), "full_status_active": self._full_status_active, "full_status_completed_at": self._full_status_completed_at and self._full_status_completed_at.isoformat(), "aircon_timer_completion_pending": self._aircon_timer_completion_pending, "automatic_setpoint": self._automatic_setpoint, "adjusted_setpoint": self._adjusted_setpoint, "parameters": dict(self._parameters)})
+        await self._store.async_save({"controls": {"mode": self.control_mode.value, c.CONF_POWER_POLICY: self.power_policy.value, "cooling_enabled": self.cooling_enabled, c.CONF_DRY_MODE_ENABLED: self.dry_mode_enabled, c.CONF_ONLY_COOL_WHEN_HOME: self.only_cool_when_home, c.CONF_ALLOW_AWAY_BATTERY_COOLING: self.allow_away_battery_cooling, c.CONF_STOP_AT_COMFORT_TEMPERATURE: self.stop_at_comfort_temperature, c.CONF_AUTOMATIC_TARGET_NOTIFICATIONS: self.automatic_target_notifications}, "session": session, "auto_mode": self._auto_mode, "last_changed": self._last_changed, "recent_evaluations": list(self._recent)[:history_size], "aircon_run_started_at": self._aircon_run_started_at and self._aircon_run_started_at.isoformat(), "aircon_timer_finishes_at": self._aircon_timer_finishes_at and self._aircon_timer_finishes_at.isoformat(), "aircon_timer_aligned": self._aircon_timer_aligned, "target_notified": self._target_notified, "manual_target_armed": self._manual_target_armed, "comfort_prompt_sent": self._comfort_prompt_sent, "comfort_prompt_service": self._comfort_prompt_service, "comfort_action_pending": self._comfort_action_pending, "live_activity_active": self._live_activity_active, "live_activity_mode": self._live_activity_mode, "live_activity_service": self._live_activity_service, "live_activity_completed_at": self._live_activity_completed_at and self._live_activity_completed_at.isoformat(), "full_status_active": self._full_status_active, "full_status_completed_at": self._full_status_completed_at and self._full_status_completed_at.isoformat(), "aircon_timer_completion_pending": self._aircon_timer_completion_pending, "automatic_setpoint": self._automatic_setpoint, "adjusted_setpoint": self._adjusted_setpoint, "parameters": dict(self._parameters)})
 
     def _create_issue(self, issue: str, placeholders: dict[str, str]) -> None:
         ir.async_create_issue(self.hass, c.DOMAIN, f"{self.config_entry.entry_id}_{issue}", is_fixable=False, is_persistent=False, severity=ir.IssueSeverity.ERROR, translation_key=issue, translation_placeholders=placeholders)

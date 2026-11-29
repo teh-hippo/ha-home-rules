@@ -137,7 +137,6 @@ async def test_options_flow_accepts_person_for_comfort_occupancy(hass, mock_entr
 async def test_options_flow_accepts_afternoon_forecast_and_deadline(hass, mock_entry) -> None:
     from custom_components.home_rules.const import (
         CONF_AFTERNOON_BATTERY_RESERVE,
-        CONF_AFTERNOON_ENERGY_BUDGET,
         CONF_AFTERNOON_FORECAST_CONFIG_ENTRY_ID,
         CONF_AFTERNOON_READY_BY,
     )
@@ -148,7 +147,6 @@ async def test_options_flow_accepts_afternoon_forecast_and_deadline(hass, mock_e
         {
             CONF_AFTERNOON_FORECAST_CONFIG_ENTRY_ID: "forecast-entry",
             CONF_AFTERNOON_READY_BY: "17:30:00",
-            CONF_AFTERNOON_ENERGY_BUDGET: 6.5,
             CONF_AFTERNOON_BATTERY_RESERVE: 45,
         }
     )
@@ -157,7 +155,6 @@ async def test_options_flow_accepts_afternoon_forecast_and_deadline(hass, mock_e
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"][CONF_AFTERNOON_FORECAST_CONFIG_ENTRY_ID] == "forecast-entry"
     assert result["data"][CONF_AFTERNOON_READY_BY] == "17:30:00"
-    assert result["data"][CONF_AFTERNOON_ENERGY_BUDGET] == 6.5
     assert result["data"][CONF_AFTERNOON_BATTERY_RESERVE] == 45
 
 

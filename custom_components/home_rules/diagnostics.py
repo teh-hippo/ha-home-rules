@@ -43,7 +43,6 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
             "temperature_cool": coordinator.parameters.temperature_cool,
             "battery_full_threshold": coordinator.parameters.battery_full_threshold,
             "battery_reserve_threshold": coordinator.parameters.battery_reserve_threshold,
-            "afternoon_energy_budget": coordinator.parameters.afternoon_energy_budget,
             "afternoon_battery_reserve": coordinator.parameters.afternoon_battery_reserve,
             "afternoon_ready_by": coordinator.config_entry.options.get(
                 c.CONF_AFTERNOON_READY_BY, c.DEFAULT_AFTERNOON_READY_BY

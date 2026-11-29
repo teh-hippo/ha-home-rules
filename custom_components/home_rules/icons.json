@@ -49,9 +49,6 @@
       "allow_away_battery_cooling": {
         "default": "mdi:battery-high"
       },
-      "afternoon_cooling_enabled": {
-        "default": "mdi:weather-sunset"
-      },
       "stop_at_comfort_temperature": {
         "default": "mdi:thermometer-check"
       },
@@ -71,14 +68,8 @@
       "temperature_cool": {
         "default": "mdi:thermometer-chevron-down"
       },
-      "battery_full_threshold": {
-        "default": "mdi:battery-charging-high"
-      },
       "battery_reserve_threshold": {
         "default": "mdi:battery-lock"
-      },
-      "afternoon_energy_budget": {
-        "default": "mdi:solar-power"
       },
       "afternoon_battery_reserve": {
         "default": "mdi:battery-lock-open"

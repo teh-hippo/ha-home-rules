@@ -53,10 +53,8 @@ CONF_OCCUPANCY_ENTITY_ID = "occupancy_entity_id"
 CONF_ALLOW_AWAY_BATTERY_COOLING = "allow_away_battery_cooling"
 CONF_BATTERY_FULL_THRESHOLD = "battery_full_threshold"
 CONF_BATTERY_RESERVE_THRESHOLD = "battery_reserve_threshold"
-CONF_AFTERNOON_COOLING_ENABLED = "afternoon_cooling_enabled"
 CONF_AFTERNOON_FORECAST_CONFIG_ENTRY_ID = "afternoon_forecast_config_entry_id"
 CONF_AFTERNOON_READY_BY = "afternoon_ready_by"
-CONF_AFTERNOON_ENERGY_BUDGET = "afternoon_energy_budget"
 CONF_AFTERNOON_BATTERY_RESERVE = "afternoon_battery_reserve"
 HOME_ZONE_ENTITY_ID = "zone.home"
 OPTIONAL_ENTITY_KEYS = (CONF_BATTERY_POWER_ENTITY_ID, CONF_BATTERY_SOC_ENTITY_ID, CONF_OCCUPANCY_ENTITY_ID)
@@ -66,9 +64,7 @@ PERSISTED_PARAMETER_KEYS = frozenset(
     {
         CONF_TEMPERATURE_THRESHOLD,
         CONF_TEMPERATURE_COOL,
-        CONF_BATTERY_FULL_THRESHOLD,
         CONF_BATTERY_RESERVE_THRESHOLD,
-        CONF_AFTERNOON_ENERGY_BUDGET,
         CONF_AFTERNOON_BATTERY_RESERVE,
     }
 )
@@ -91,3 +87,4 @@ DEHUMIDIFIER_TANK_ENTITY_ID = "binary_sensor.dehumidifier_tank_full"
 ISSUE_DEHUMIDIFIER_TANK_FULL = "dehumidifier_tank_full"
 ISSUE_RUNTIME, ISSUE_ENTITY_MISSING, ISSUE_ENTITY_UNAVAILABLE = "runtime_error", "entity_missing", "entity_unavailable"
 ISSUE_INVALID_UNIT, ISSUE_NOTIFICATION_SERVICE = "invalid_unit", "notification_service"
+ISSUE_AFTERNOON_FORECAST_MISSING = "afternoon_forecast_missing"

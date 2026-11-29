@@ -31,7 +31,10 @@ _RETIRED_ENTITIES = (
     ("number", "battery_min_soc"),
     ("number", "temperature_precool"),
     ("number", "battery_discharge_tolerance"),
+    ("number", "battery_full_threshold"),
+    ("number", "afternoon_energy_budget"),
     ("switch", "afternoon_cooling"),
+    ("switch", "afternoon_cooling_enabled"),
     ("time", "pre_cooling_start"),
     ("time", "pre_cooling_finish"),
 )

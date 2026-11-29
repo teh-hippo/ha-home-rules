@@ -21,7 +21,6 @@ async def test_diagnostics_contains_expected_sections(hass, loaded_entry) -> Non
     assert diagnostics["policy"]["dry_mode_humidity_cutoff"] == 65.0
     assert diagnostics["policy"]["battery_full_threshold"] == 100.0
     assert diagnostics["policy"]["battery_reserve_threshold"] == 80.0
-    assert diagnostics["policy"]["afternoon_energy_budget"] == 6.1
     assert diagnostics["policy"]["afternoon_battery_reserve"] == 40.0
     assert diagnostics["policy"]["afternoon_ready_by"] == "17:00:00"
     assert isinstance(diagnostics["recent_evaluations"], list)

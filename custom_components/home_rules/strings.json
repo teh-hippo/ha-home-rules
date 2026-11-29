@@ -94,6 +94,10 @@
     "notification_service": {
       "title": "Notifications misconfigured",
       "description": "Notify service **{service}** is unavailable or failed to send. Check the notification service and Home Rules options."
+    },
+    "afternoon_forecast_missing": {
+      "title": "Afternoon comfort planning not configured",
+      "description": "Select a Forecast.Solar entry in Home Rules options to enable afternoon comfort planning. Normal real-time cooling continues."
     }
   },
   "entity": {
@@ -155,9 +159,6 @@
       "allow_away_battery_cooling": {
         "name": "Allow Away Cooling at Full Battery"
       },
-      "afternoon_cooling_enabled": {
-        "name": "Afternoon Comfort Cooling"
-      },
       "stop_at_comfort_temperature": {
         "name": "Stop at Ideal Temperature"
       },
@@ -177,14 +178,8 @@
       "temperature_cool": {
         "name": "Ideal Temperature"
       },
-      "battery_full_threshold": {
-        "name": "Battery Full Threshold"
-      },
       "battery_reserve_threshold": {
         "name": "Battery Reserve"
-      },
-      "afternoon_energy_budget": {
-        "name": "Afternoon Cooling Energy Budget"
       },
       "afternoon_battery_reserve": {
         "name": "Central Cooling Battery Reserve"
@@ -199,7 +194,7 @@
       "message": "Battery Reserve must be lower than the Battery Full Threshold, and both must be between 0% and 100%."
     },
     "invalid_afternoon_range": {
-      "message": "Afternoon energy budget must be positive and central cooling reserve must be between 0% and 100%."
+      "message": "Central cooling reserve must be between 0% and 100%."
     },
     "update_failed": {
       "message": "Failed to evaluate Home Rules: {error}"
