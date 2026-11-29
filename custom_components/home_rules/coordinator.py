@@ -80,7 +80,11 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         self._parameters: dict[str, float] = {}; self._auto_mode = self._initialized = self._first_refresh_done = False; self._recent, self._last_changed, self._last_record, self._fallback_inputs = deque(maxlen=c.MAX_RECENT_EVALUATIONS), None, {}, {}; self._aircon_timer_finishes_at: datetime | None = None
         self._aircon_run_started_at: datetime | None = None
         self._target_notified = self._manual_target_armed = False
+        self._comfort_prompt_sent = self._live_activity_active = False
+        self._live_activity_mode: str | None = None
         self._climate_unsub: CALLBACK_TYPE | None = None; self._climate_write_in_progress = False
+        self._occupancy_unsub: CALLBACK_TYPE | None = None
+        self._mobile_action_unsub: CALLBACK_TYPE | None = None
         self._climate_tasks: set[asyncio.Task[Any]] = set()
         self._automatic_setpoint: float | None = None; self._adjusted_setpoint: float | None = None; self._observed_setpoint: float | None = None
         self._store = Store[dict[str, Any]](hass, c.STORAGE_VERSION, f"{c.DOMAIN}_{config_entry.entry_id}")
@@ -136,6 +140,9 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         self._aircon_run_started_at = dt_util.parse_datetime(str(v)) if (v := stored.get("aircon_run_started_at")) else None
         self._target_notified = bool(stored.get("target_notified", stored.get("timer_target_notified", False)))
         self._manual_target_armed = bool(stored.get("manual_target_armed", False))
+        self._comfort_prompt_sent = bool(stored.get("comfort_prompt_sent", False))
+        self._live_activity_active = bool(stored.get("live_activity_active", False))
+        self._live_activity_mode = stored.get("live_activity_mode")
         last_target = self._recent[0].get("target_temperature") if self._recent and self._auto_mode else None
         self._automatic_setpoint = self._valid_setpoint(stored.get("automatic_setpoint", last_target))
         self._adjusted_setpoint = self._valid_setpoint(stored.get("adjusted_setpoint"))
@@ -145,6 +152,8 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             with suppress(TypeError, ValueError): self._parameters[str(k)] = float(v)
         if self._climate_unsub is None:
             self._climate_unsub = async_track_state_change_event(self.hass, [self._entity_id(c.CONF_CLIMATE_ENTITY_ID)], self._async_handle_climate_change)
+            self._occupancy_unsub = async_track_state_change_event(self.hass, [self.occupancy_entity_id], self._async_handle_occupancy_change)
+            self._mobile_action_unsub = self.hass.bus.async_listen(c.EVENT_MOBILE_APP_ACTION, self._async_handle_mobile_action)
             self.config_entry.async_on_unload(self._unsubscribe_climate)
 
     async def async_set_control(self, key: str, value: bool) -> None: setattr(self, key, value); await self._save_state()
@@ -156,6 +165,8 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         self._climate_tasks.clear()
     def _unsubscribe_climate(self) -> None:
         if self._climate_unsub is not None: self._climate_unsub(); self._climate_unsub = None
+        if self._occupancy_unsub is not None: self._occupancy_unsub(); self._occupancy_unsub = None
+        if self._mobile_action_unsub is not None: self._mobile_action_unsub(); self._mobile_action_unsub = None
     @staticmethod
     def _valid_setpoint(value: object) -> float | None:
         return float(value) if isinstance(value, (int, float)) and isfinite(value) else None
@@ -191,6 +202,43 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         if state_changed and self._initialized and not self._climate_write_in_progress:
             task = self.hass.async_create_task(self._async_run_climate_evaluation(), "home_rules climate change")
             self._climate_tasks.add(task); task.add_done_callback(self._climate_tasks.discard)
+
+    @callback
+    def _async_handle_occupancy_change(self, event: Event[EventStateChangedData]) -> None:
+        if self._initialized and event.data["old_state"] != event.data["new_state"]:
+            task = self.hass.async_create_task(self._async_run_occupancy_evaluation(), "home_rules occupancy change")
+            self._climate_tasks.add(task); task.add_done_callback(self._climate_tasks.discard)
+
+    @callback
+    def _async_handle_mobile_action(self, event: Event) -> None:
+        action = event.data.get("action")
+        if action not in (c.ACTION_COMFORT_COOL, c.ACTION_COMFORT_DISMISS): return
+        task = self.hass.async_create_task(self._async_handle_comfort_action(str(action)), "home_rules mobile action")
+        self._climate_tasks.add(task); task.add_done_callback(self._climate_tasks.discard)
+
+    async def _async_run_occupancy_evaluation(self) -> None:
+        try: await self.async_run_evaluation("occupancy")
+        except UpdateFailed as err: self.async_set_update_error(err)
+
+    async def _async_handle_comfort_action(self, action: str) -> None:
+        await self._clear_notification(c.NOTIFICATION_TAG_COMFORT)
+        if action == c.ACTION_COMFORT_DISMISS: return
+        try:
+            home, _ = self._build_home_input()
+            if home.aircon_mode is not AirconMode.OFF or not home.enabled or not home.cooling_enabled: return
+            if home.someone_home is not True or not home.temperature_available or home.temperature is None or home.temperature < self.parameters.temperature_threshold: return
+            mode = AirconMode.DRY if self.dry_mode_enabled and home.humidity_available and home.humidity is not None and home.humidity >= self.parameters.dry_mode_humidity_cutoff else AirconMode.COOL
+            self._climate_write_in_progress = True
+            try: await self._call_service("climate", "set_hvac_mode", {"entity_id": self._entity_id(c.CONF_CLIMATE_ENTITY_ID), "hvac_mode": mode.value})
+            finally: self._climate_write_in_progress = False
+            climate = self._state(c.CONF_CLIMATE_ENTITY_ID, "climate")
+            self._aircon_run_started_at = climate.last_changed
+            self._ensure_aircon_timer()
+            self._auto_mode = False
+            self._session.last = HomeOutput.TIMER
+            await self.async_run_evaluation("mobile_action")
+        except (HomeAssistantError, ValueError, ConfigEntryNotReady) as err:
+            c.LOGGER.warning("Could not apply comfort prompt action: %s", err)
     async def async_run_evaluation(self, trigger: str = "manual") -> None: self.async_set_updated_data(await self._evaluate_with_error_handling(trigger))
 
     async def _async_run_climate_evaluation(self) -> None:
@@ -234,7 +282,9 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
                 if climate.attributes.get("temperature") is not None and climate.attributes["temperature"] != target_temperature: await self._set_climate_target(target_temperature)
             timer = self._active_aircon_timer() if adjustment is not HomeOutput.OFF else None
             if previous is not None and previous != self._session.last and adjustment is not HomeOutput.RESET and (self._first_refresh_done or adjustment is not HomeOutput.TIMER): self._last_changed = now; await self._maybe_notify(previous, current, adjustment)
+            await self._sync_live_activity(home, timer)
             await self._maybe_notify_target(home, adjustment, params)
+            await self._maybe_prompt_for_comfort(home, adjustment)
             mode = HomeOutput.TIMER if timer is not None and home.enabled else self._session.last or current
             record = {"time": now, "trigger": trigger, "current": current.value, "adjustment": adjustment.value, "mode": mode.value, "reason": reason, "dry_run": is_monitor, "control_mode": self.control_mode.value, "power_policy": self.power_policy.value, "target_temperature": target_temperature, "adjusted_setpoint": self._adjusted_setpoint, "stop_at_comfort_temperature": params.stop_at_comfort_temperature, "automatic_target_notifications": self.automatic_target_notifications, "raw_generation": home.generation, "smoothed_generation": round(smoothed_gen, 1), "fallback_inputs": dict(self._fallback_inputs), "reactivate_delay_remaining": max(0.0, self._session.reactivate_at - home.now), "solar_run_on_deadline": self._session.solar_run_on_deadline(params)} | {k: getattr(home, k) for k in _HOME_RECORD_FIELDS} | {k: getattr(self._session, k) for k in _SESSION_RECORD_FIELDS}
             record["parameters"] = asdict(params)
@@ -246,6 +296,7 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
     async def _maybe_notify(self, previous: HomeOutput, current: HomeOutput, adjustment: HomeOutput) -> None:
         _emoji = {"Cool": "❄️", "Dry": "💧", "Off": "⏹", "On": "🔛", "Timer": "⏱", "Disabled": "⏸", "Reset": "🔄"}
         new = (self._session.last or current).value; icon = _emoji.get(new, "")
+        if new == HomeOutput.TIMER.value: return
         await self._send_notification({"title": f"{icon} Aircon → {new}", "message": f"Switched from {previous.value} to {new}"})
 
     async def _send_notification(self, data: dict[str, Any]) -> bool:
@@ -257,6 +308,65 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         try: await self.hass.services.async_call(domain, name, data, blocking=True)
         except (HomeAssistantError, TimeoutError): self._create_issue(c.ISSUE_NOTIFICATION_SERVICE, {"service": service}); return False
         return True
+
+    async def _clear_notification(self, tag: str) -> bool:
+        return await self._send_notification({"message": "clear_notification", "data": {"tag": tag}})
+
+    async def _sync_live_activity(self, home: HomeInput, timer: datetime | None) -> None:
+        if timer is None:
+            if self._live_activity_active and await self._clear_notification(c.NOTIFICATION_TAG_TIMER):
+                self._live_activity_active = False; self._live_activity_mode = None
+            return
+        mode = home.aircon_mode.value
+        if self._live_activity_active and self._live_activity_mode == mode: return
+        remaining = max(1, int((timer - dt_util.utcnow()).total_seconds()))
+        data = {
+            "title": "Aircon timer",
+            "message": f"{mode.title()} running",
+            "data": {
+                "tag": c.NOTIFICATION_TAG_TIMER,
+                "live_update": True,
+                "chronometer": True,
+                "when": remaining,
+                "when_relative": True,
+                "notification_icon": "mdi:air-conditioner",
+                "notification_icon_color": "#03A9F4",
+                "silent": self._live_activity_active,
+            },
+        }
+        if await self._send_notification(data):
+            self._live_activity_active = True; self._live_activity_mode = mode
+
+    async def _maybe_prompt_for_comfort(self, home: HomeInput, adjustment: HomeOutput) -> None:
+        eligible = (
+            self.control_mode is c.ControlMode.AUTOMATIC
+            and home.enabled
+            and home.cooling_enabled
+            and home.aircon_mode is AirconMode.OFF
+            and home.someone_home is True
+            and home.temperature_available
+            and home.temperature is not None
+            and home.temperature >= self.parameters.temperature_threshold
+            and adjustment is HomeOutput.NO_CHANGE
+        )
+        if not eligible:
+            if self._comfort_prompt_sent and await self._clear_notification(c.NOTIFICATION_TAG_COMFORT): self._comfort_prompt_sent = False
+            elif not eligible: self._comfort_prompt_sent = False
+            return
+        if self._comfort_prompt_sent: return
+        mode = "Dry" if self.dry_mode_enabled and home.humidity_available and home.humidity is not None and home.humidity >= self.parameters.dry_mode_humidity_cutoff else "Cool"
+        sent = await self._send_notification({
+            "title": "Cool the house?",
+            "message": f"It is {home.temperature:g}°C inside. Home Rules cannot cool under the current energy policy. Run {mode} for one hour?",
+            "data": {
+                "tag": c.NOTIFICATION_TAG_COMFORT,
+                "actions": [
+                    {"action": c.ACTION_COMFORT_COOL, "title": f"Run {mode} for 1 hour"},
+                    {"action": c.ACTION_COMFORT_DISMISS, "title": "Not now"},
+                ],
+            },
+        })
+        if sent: self._comfort_prompt_sent = True
 
     async def _maybe_notify_target(self, home: HomeInput, adjustment: HomeOutput, params: RuleParameters) -> None:
         if self._target_notified or home.aircon_mode not in (AirconMode.COOL, AirconMode.DRY): return
@@ -388,7 +498,7 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         have_solar = gen_live and generation > 0.0
         battery_discharge = max(0.0, battery_power - c.BATTERY_DISCHARGE_TOLERANCE)
         someone_home: bool | None = None
-        if self.only_cool_when_home or self.afternoon_cooling_enabled:
+        if self.only_cool_when_home or self.afternoon_cooling_enabled or self.config_entry.options.get(c.CONF_NOTIFICATION_SERVICE):
             occupancy = self.hass.states.get(self.occupancy_entity_id)
             if occupancy is None or str(occupancy.state).lower() in {STATE_UNKNOWN, STATE_UNAVAILABLE}:
                 self._fallback_inputs["occupancy"] = "missing" if occupancy is None else str(occupancy.state).lower()
@@ -527,7 +637,7 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
     async def _save_state(self) -> None:
         session = asdict(self._session); session["last"] = self._session.last.value if self._session.last else None
         history_size = max(1, int(self.config_entry.options.get(c.CONF_SMOOTHING_WINDOW, c.DEFAULT_SMOOTHING_WINDOW)))
-        await self._store.async_save({"controls": {"mode": self.control_mode.value, c.CONF_POWER_POLICY: self.power_policy.value, "cooling_enabled": self.cooling_enabled, c.CONF_DRY_MODE_ENABLED: self.dry_mode_enabled, c.CONF_ONLY_COOL_WHEN_HOME: self.only_cool_when_home, c.CONF_ALLOW_AWAY_BATTERY_COOLING: self.allow_away_battery_cooling, c.CONF_AFTERNOON_COOLING_ENABLED: self.afternoon_cooling_enabled, c.CONF_STOP_AT_COMFORT_TEMPERATURE: self.stop_at_comfort_temperature, c.CONF_AUTOMATIC_TARGET_NOTIFICATIONS: self.automatic_target_notifications}, "session": session, "auto_mode": self._auto_mode, "last_changed": self._last_changed, "recent_evaluations": list(self._recent)[:history_size], "aircon_run_started_at": self._aircon_run_started_at and self._aircon_run_started_at.isoformat(), "aircon_timer_finishes_at": self._aircon_timer_finishes_at and self._aircon_timer_finishes_at.isoformat(), "target_notified": self._target_notified, "manual_target_armed": self._manual_target_armed, "automatic_setpoint": self._automatic_setpoint, "adjusted_setpoint": self._adjusted_setpoint, "parameters": dict(self._parameters)})
+        await self._store.async_save({"controls": {"mode": self.control_mode.value, c.CONF_POWER_POLICY: self.power_policy.value, "cooling_enabled": self.cooling_enabled, c.CONF_DRY_MODE_ENABLED: self.dry_mode_enabled, c.CONF_ONLY_COOL_WHEN_HOME: self.only_cool_when_home, c.CONF_ALLOW_AWAY_BATTERY_COOLING: self.allow_away_battery_cooling, c.CONF_AFTERNOON_COOLING_ENABLED: self.afternoon_cooling_enabled, c.CONF_STOP_AT_COMFORT_TEMPERATURE: self.stop_at_comfort_temperature, c.CONF_AUTOMATIC_TARGET_NOTIFICATIONS: self.automatic_target_notifications}, "session": session, "auto_mode": self._auto_mode, "last_changed": self._last_changed, "recent_evaluations": list(self._recent)[:history_size], "aircon_run_started_at": self._aircon_run_started_at and self._aircon_run_started_at.isoformat(), "aircon_timer_finishes_at": self._aircon_timer_finishes_at and self._aircon_timer_finishes_at.isoformat(), "target_notified": self._target_notified, "manual_target_armed": self._manual_target_armed, "comfort_prompt_sent": self._comfort_prompt_sent, "live_activity_active": self._live_activity_active, "live_activity_mode": self._live_activity_mode, "automatic_setpoint": self._automatic_setpoint, "adjusted_setpoint": self._adjusted_setpoint, "parameters": dict(self._parameters)})
 
     def _create_issue(self, issue: str, placeholders: dict[str, str]) -> None:
         ir.async_create_issue(self.hass, c.DOMAIN, f"{self.config_entry.entry_id}_{issue}", is_fixable=False, is_persistent=False, severity=ir.IssueSeverity.ERROR, translation_key=issue, translation_placeholders=placeholders)

@@ -145,7 +145,12 @@ async def test_automatic_mode_change_becomes_manual_without_restarting_timer(
     from homeassistant.components.climate import HVACMode
     from pytest_homeassistant.common import async_mock_service
 
-    from custom_components.home_rules.const import CONF_AIRCON_TIMER_DURATION, CONF_NOTIFICATION_SERVICE, ControlMode
+    from custom_components.home_rules.const import (
+        CONF_AIRCON_TIMER_DURATION,
+        CONF_NOTIFICATION_SERVICE,
+        NOTIFICATION_TAG_TIMER,
+        ControlMode,
+    )
     from custom_components.home_rules.rules import HomeOutput
 
     notifications = async_mock_service(hass, "notify", "mobile_app_test")
@@ -171,7 +176,17 @@ async def test_automatic_mode_change_becomes_manual_without_restarting_timer(
     assert not coordinator.data.auto_mode
     assert coordinator.data.mode is HomeOutput.TIMER
     assert coordinator.data.timer_finishes_at == started_at + timedelta(minutes=60)
-    assert len([call for call in notifications if call.data["title"] == "⏱ Aircon → Timer"]) == 1
+    assert (
+        len(
+            [
+                call
+                for call in notifications
+                if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_TIMER
+                and call.data.get("data", {}).get("live_update") is True
+            ]
+        )
+        == 1
+    )
 
 
 async def test_temporary_automatic_setpoint_changes_current_run_only(hass, coord_factory, virtual_climates) -> None:

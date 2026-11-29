@@ -42,7 +42,7 @@ async def test_full_battery_starts_away_cooling_on_next_poll(hass, coord_factory
     assert coordinator._session.battery_run_authorized
 
 
-async def test_departure_is_applied_on_next_evaluation(hass, coord_factory) -> None:
+async def test_departure_is_applied_immediately(hass, coord_factory) -> None:
     from pytest_homeassistant.common import async_mock_service
 
     from custom_components.home_rules.const import (
@@ -71,11 +71,7 @@ async def test_departure_is_applied_on_next_evaluation(hass, coord_factory) -> N
     await hass.async_block_till_done()
     hass.states.async_set("zone.home", "0")
     await hass.async_block_till_done()
-    assert coordinator._last_record["trigger"] == "climate"
-    assert not stops
-
-    await coordinator.async_run_evaluation("poll")
-    assert coordinator._last_record["trigger"] == "poll"
+    assert coordinator._last_record["trigger"] == "occupancy"
     assert coordinator.data.adjustment.value == HomeOutput.OFF.value
     assert len(stops) == 1
 
@@ -113,11 +109,7 @@ async def test_selected_person_controls_home_comfort_independently_of_zone(hass,
 
     hass.states.async_set("person.camille", "home")
     await hass.async_block_till_done()
-    assert coordinator._last_record["trigger"] == "initial"
-    assert not starts
-
-    await coordinator.async_run_evaluation("poll")
-    assert coordinator._last_record["trigger"] == "poll"
+    assert coordinator._last_record["trigger"] == "occupancy"
     assert coordinator.data.adjustment.value == HomeOutput.COOL.value
     assert len(starts) == 1
 
@@ -125,9 +117,6 @@ async def test_selected_person_controls_home_comfort_independently_of_zone(hass,
     await hass.async_block_till_done()
     hass.states.async_set("person.camille", "not_home")
     await hass.async_block_till_done()
-    assert len(stops) == 0
-
-    await coordinator.async_run_evaluation("poll")
     assert coordinator.data.adjustment.value == HomeOutput.OFF.value
     assert coordinator._last_record["reason"] == R_NO_ONE_HOME
     assert len(stops) == 1

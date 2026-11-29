@@ -124,6 +124,137 @@ async def test_existing_manual_run_restores_without_notification(hass, coord_fac
         await restored.async_shutdown()
 
 
+@pytest.mark.parametrize(("humidity", "expected_mode"), [("61", "cool"), ("70", "dry")])
+async def test_comfort_prompt_starts_best_mode_as_manual_timer(
+    hass, coord_factory, virtual_climates, humidity, expected_mode
+) -> None:
+    from pytest_homeassistant.common import async_mock_service
+
+    from custom_components.home_rules.const import (
+        ACTION_COMFORT_COOL,
+        CONF_NOTIFICATION_SERVICE,
+        EVENT_MOBILE_APP_ACTION,
+        NOTIFICATION_TAG_COMFORT,
+        ControlMode,
+    )
+
+    calls = async_mock_service(hass, "notify", "mobile_app_test")
+    (climate,) = await virtual_climates()
+    hass.states.async_set("zone.home", "1")
+    coordinator = await coord_factory(
+        climate_entity=climate.entity_id,
+        generation="0",
+        humidity=humidity,
+        temperature="26",
+        options={CONF_NOTIFICATION_SERVICE: "notify.mobile_app_test"},
+    )
+    coordinator.only_cool_when_home = True
+    await coordinator.async_set_mode(ControlMode.AUTOMATIC)
+    await coordinator.async_run_evaluation("startup")
+    await coordinator.async_run_evaluation("poll")
+
+    prompts = [call for call in calls if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_COMFORT]
+    assert len(prompts) == 1
+    assert prompts[0].data["data"]["actions"][0]["action"] == ACTION_COMFORT_COOL
+    assert prompts[0].data["data"]["actions"][0]["title"] == f"Run {expected_mode.title()} for 1 hour"
+
+    hass.bus.async_fire(EVENT_MOBILE_APP_ACTION, {"action": ACTION_COMFORT_COOL})
+    await hass.async_block_till_done()
+
+    assert hass.states.get(climate.entity_id).state == expected_mode
+    assert coordinator.data.mode is not None
+    assert coordinator.data.timer_finishes_at is not None
+    assert not coordinator.data.auto_mode
+    live_updates = [call for call in calls if call.data.get("data", {}).get("live_update") is True]
+    assert len(live_updates) == 1
+    assert live_updates[0].data["data"]["chronometer"] is True
+
+
+async def test_comfort_prompt_resets_only_after_eligibility_changes(hass, coord_factory, virtual_climates) -> None:
+    from pytest_homeassistant.common import async_mock_service
+
+    from custom_components.home_rules.const import (
+        CONF_NOTIFICATION_SERVICE,
+        NOTIFICATION_TAG_COMFORT,
+        ControlMode,
+    )
+
+    calls = async_mock_service(hass, "notify", "mobile_app_test")
+    (climate,) = await virtual_climates()
+    hass.states.async_set("zone.home", "1")
+    coordinator = await coord_factory(
+        climate_entity=climate.entity_id,
+        generation="0",
+        temperature="26",
+        options={CONF_NOTIFICATION_SERVICE: "notify.mobile_app_test"},
+    )
+    coordinator.only_cool_when_home = True
+    await coordinator.async_set_mode(ControlMode.AUTOMATIC)
+    await coordinator.async_run_evaluation("startup")
+    await coordinator.async_run_evaluation("poll")
+    assert len([call for call in calls if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_COMFORT]) == 1
+
+    hass.states.async_set("zone.home", "0")
+    await hass.async_block_till_done()
+    hass.states.async_set("zone.home", "1")
+    await hass.async_block_till_done()
+
+    prompts = [
+        call
+        for call in calls
+        if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_COMFORT
+        and call.data.get("message") != "clear_notification"
+    ]
+    assert len(prompts) == 2
+
+
+async def test_live_activity_uses_one_countdown_and_clears_at_off(hass, coord_factory, virtual_climates) -> None:
+    from homeassistant.components.climate import HVACMode
+    from pytest_homeassistant.common import async_mock_service
+
+    from custom_components.home_rules.const import (
+        CONF_NOTIFICATION_SERVICE,
+        NOTIFICATION_TAG_TIMER,
+        ControlMode,
+    )
+
+    calls = async_mock_service(hass, "notify", "mobile_app_test")
+    (climate,) = await virtual_climates()
+    coordinator = await coord_factory(
+        climate_entity=climate.entity_id,
+        generation="0",
+        options={CONF_NOTIFICATION_SERVICE: "notify.mobile_app_test"},
+    )
+    await coordinator.async_set_mode(ControlMode.AUTOMATIC)
+    await coordinator.async_run_evaluation("startup")
+    await hass.services.async_call(
+        "climate", "set_hvac_mode", {"entity_id": climate.entity_id, "hvac_mode": HVACMode.COOL}, blocking=True
+    )
+    await hass.async_block_till_done()
+    await coordinator.async_run_evaluation("poll")
+    await coordinator.async_run_evaluation("poll")
+
+    live_updates = [
+        call
+        for call in calls
+        if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_TIMER
+        and call.data["data"].get("live_update") is True
+    ]
+    assert len(live_updates) == 1
+    assert 1 <= live_updates[0].data["data"]["when"] <= 3600
+    assert live_updates[0].data["data"]["when_relative"] is True
+
+    await hass.services.async_call("climate", "turn_off", {"entity_id": climate.entity_id}, blocking=True)
+    await hass.async_block_till_done()
+    clears = [
+        call
+        for call in calls
+        if call.data.get("message") == "clear_notification"
+        and call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_TIMER
+    ]
+    assert len(clears) == 1
+
+
 @pytest.mark.parametrize("notify", [False, True])
 @pytest.mark.parametrize("stop", [False, True])
 async def test_automatic_target_alert_is_optional_information_only(
