@@ -193,7 +193,7 @@
   },
   "exceptions": {
     "invalid_temperature_range": {
-      "message": "Comfort Temperature must be higher than Ideal Temperature."
+      "message": "Temperature must be between 16 and 32°C."
     },
     "invalid_battery_range": {
       "message": "Battery Reserve must be lower than the Battery Full Threshold, and both must be between 0% and 100%."

@@ -154,7 +154,7 @@ class RuleParameters:
         return (
             isfinite(self.temperature_cool)
             and isfinite(self.temperature_threshold)
-            and self.temperature_threshold > self.temperature_cool
+            and self.temperature_threshold >= self.temperature_cool
         )
 
     @property

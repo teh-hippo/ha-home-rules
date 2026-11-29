@@ -1476,7 +1476,7 @@ def test_automatic_target_stop_precedes_power_and_mode_changes(mode, boost, gene
     assert state.reactivate_at == TEST_PARAMS.reactivate_delay * 60
 
 
-@pytest.mark.parametrize("start", [21, 22, float("nan"), float("inf")])
+@pytest.mark.parametrize("start", [21, float("nan"), float("inf")])
 def test_invalid_temperature_range_blocks_automatic_starts(start):
     params = replace(TEST_PARAMS, temperature_threshold=start)
     result = adjust(params, home(generation=6000, temperature=26), CachedState())

@@ -111,15 +111,20 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
 
     async def async_set_parameter(self, key: str, value: float) -> None:
         if key in (c.CONF_TEMPERATURE_THRESHOLD, c.CONF_TEMPERATURE_COOL):
-            candidate = replace(self.parameters, temperature_threshold=value) if key == c.CONF_TEMPERATURE_THRESHOLD else replace(self.parameters, temperature_cool=value)
-            if not candidate.temperature_range_valid: raise ServiceValidationError(translation_domain=c.DOMAIN, translation_key="invalid_temperature_range")
+            if not isfinite(value) or not c.MIN_TEMPERATURE <= value <= c.MAX_TEMPERATURE:
+                raise ServiceValidationError(translation_domain=c.DOMAIN, translation_key="invalid_temperature_range")
+            parameters = self.parameters
+            if key == c.CONF_TEMPERATURE_THRESHOLD and value < parameters.temperature_cool:
+                self._parameters[c.CONF_TEMPERATURE_COOL] = value
+            elif key == c.CONF_TEMPERATURE_COOL and value > parameters.temperature_threshold:
+                self._parameters[c.CONF_TEMPERATURE_THRESHOLD] = value
         if key in (c.CONF_BATTERY_FULL_THRESHOLD, c.CONF_BATTERY_RESERVE_THRESHOLD):
             candidate = replace(self.parameters, battery_full_threshold=value) if key == c.CONF_BATTERY_FULL_THRESHOLD else replace(self.parameters, battery_reserve_threshold=value)
             if not candidate.battery_range_valid: raise ServiceValidationError(translation_domain=c.DOMAIN, translation_key="invalid_battery_range")
         if key in (c.CONF_AFTERNOON_ENERGY_BUDGET, c.CONF_AFTERNOON_BATTERY_RESERVE):
             candidate = replace(self.parameters, afternoon_energy_budget=value) if key == c.CONF_AFTERNOON_ENERGY_BUDGET else replace(self.parameters, afternoon_battery_reserve=value)
             if not candidate.afternoon_range_valid: raise ServiceValidationError(translation_domain=c.DOMAIN, translation_key="invalid_afternoon_range")
-        self._parameters[key] = value; await self._save_state()
+        self._parameters[key] = value; await self._save_state(); self.async_update_listeners()
 
     @property
     def parameters(self) -> RuleParameters:

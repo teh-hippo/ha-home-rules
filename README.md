@@ -54,7 +54,8 @@ Manual starts remain possible during the automatic-start cooldown.
 
 **Temperature control.** Normal automatic starts use **Comfort Temperature** (default 24°C) as the upper comfort boundary.
 **Ideal Temperature** (default 22°C) is the target sent to the climate entity.
-Comfort Temperature must be higher than Ideal Temperature to avoid repeated starts near the target.
+Both controls accept 16–32°C in 0.5°C steps and may have the same value.
+If you move one past the other, Home Rules adjusts the paired value to the same temperature so the change is saved without an error.
 The existing `number.home_rules_temperature_threshold` and `number.home_rules_cool_setpoint` entity IDs are retained.
 An unavailable temperature sensor prevents automatic starts and cannot be treated as proof that the target has been reached.
 

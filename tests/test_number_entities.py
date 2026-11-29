@@ -43,6 +43,11 @@ async def test_number_entities_show_default_values(hass, loaded_entry) -> None:
     assert (
         float(hass.states.get("number.home_rules_afternoon_battery_reserve").state) == DEFAULT_AFTERNOON_BATTERY_RESERVE
     )
+    for entity_id in ("number.home_rules_temperature_threshold", "number.home_rules_cool_setpoint"):
+        attributes = hass.states.get(entity_id).attributes
+        assert attributes["min"] == 16
+        assert attributes["max"] == 32
+        assert attributes["step"] == 0.5
 
 
 async def test_set_number_entity_updates_parameter(hass, loaded_entry) -> None:
@@ -127,32 +132,37 @@ async def test_parameter_override_affects_evaluation(coord_factory) -> None:
 
 
 @pytest.mark.parametrize(
-    ("entity_id", "value"),
+    ("entity_id", "value", "paired_id"),
     [
-        ("number.home_rules_temperature_threshold", 22),
-        ("number.home_rules_temperature_threshold", 21),
-        ("number.home_rules_cool_setpoint", 24),
-        ("number.home_rules_cool_setpoint", 25),
+        ("number.home_rules_temperature_threshold", 22, "number.home_rules_cool_setpoint"),
+        ("number.home_rules_temperature_threshold", 21, "number.home_rules_cool_setpoint"),
+        ("number.home_rules_cool_setpoint", 24, "number.home_rules_temperature_threshold"),
+        ("number.home_rules_cool_setpoint", 25, "number.home_rules_temperature_threshold"),
     ],
 )
-async def test_invalid_temperature_update_does_not_change_saved_parameters(
-    hass, loaded_entry, hass_storage, entity_id, value
+async def test_temperature_updates_adjust_paired_value_without_error(
+    hass, loaded_entry, entity_id, value, paired_id
 ) -> None:
+    await hass.services.async_call("number", "set_value", {"entity_id": entity_id, "value": value}, blocking=True)
+
+    assert float(hass.states.get(entity_id).state) == value
+    assert float(hass.states.get(paired_id).state) == value
+
+
+@pytest.mark.parametrize(
+    ("entity_id", "value"),
+    [("number.home_rules_temperature_threshold", 15.5), ("number.home_rules_cool_setpoint", 32.5)],
+)
+async def test_temperature_updates_reject_outside_ui_range(hass, loaded_entry, entity_id, value) -> None:
     from homeassistant.exceptions import ServiceValidationError
 
-    from custom_components.home_rules.const import DOMAIN
-
     before = hass.states.get(entity_id).state
-    with pytest.raises(ServiceValidationError) as error:
+    with pytest.raises(ServiceValidationError):
         await hass.services.async_call("number", "set_value", {"entity_id": entity_id, "value": value}, blocking=True)
-
-    assert error.value.translation_key == "invalid_temperature_range"
     assert hass.states.get(entity_id).state == before
-    assert loaded_entry.runtime_data._parameters == {}
-    assert hass_storage[f"{DOMAIN}_{loaded_entry.entry_id}"]["data"]["parameters"] == {}
 
 
-@pytest.mark.parametrize("start", [21, 22])
+@pytest.mark.parametrize("start", [20, 21])
 async def test_legacy_invalid_temperature_pair_can_be_corrected(coord_factory, start) -> None:
     from custom_components.home_rules.const import CONF_TEMPERATURE_THRESHOLD
     from custom_components.home_rules.rules import R_INVALID_TEMPERATURE_RANGE, HomeOutput
