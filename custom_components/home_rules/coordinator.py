@@ -267,6 +267,7 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         old, new = event.data["old_state"], event.data["new_state"]
         entity_id = event.data["entity_id"]
         if entity_id.startswith("person.") and new is not None:
+            if not self._first_refresh_done or old is None: return
             previous = str(old.state).lower() if old is not None else ""
             current = str(new.state).lower()
             if previous != "home" and current == "home":
@@ -602,7 +603,6 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         return f"{home.battery_soc:g}%" if home.battery_soc is not None else "unknown"
 
     async def _maybe_prompt_for_comfort(self, home: HomeInput, adjustment: HomeOutput, prompt_service: str | None = None) -> None:
-        if prompt_service is None and self._arrival_tasks: return
         eligible = (
             self.control_mode is c.ControlMode.AUTOMATIC
             and home.enabled
@@ -619,12 +619,13 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             if self._comfort_prompt_sent and await self._clear_notification(c.NOTIFICATION_TAG_COMFORT, service=self._comfort_prompt_service or self.comfort_notification_service): self._comfort_prompt_sent = False; self._comfort_prompt_service = None
             elif not eligible: self._comfort_prompt_sent = False
             return
+        if prompt_service is None: return
         if self._comfort_prompt_sent:
-            if prompt_service is None or self._comfort_prompt_service == prompt_service: return
+            if self._comfort_prompt_service == prompt_service: return
             await self._clear_notification(c.NOTIFICATION_TAG_COMFORT, service=self._comfort_prompt_service or self.comfort_notification_service)
             self._comfort_prompt_sent = False; self._comfort_prompt_service = None
         mode = "Dry" if self.dry_mode_enabled and home.humidity_available and home.humidity is not None and home.humidity >= self.parameters.dry_mode_humidity_cutoff else "Cool"
-        service = prompt_service or self.comfort_notification_service
+        service = prompt_service
         if not service: return
         sent = await self._send_notification({
             "title": "Cool the house?",

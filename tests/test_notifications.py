@@ -153,7 +153,7 @@ async def test_comfort_prompt_starts_best_mode_as_manual_timer(
     coordinator.only_cool_when_home = True
     await coordinator.async_set_mode(ControlMode.AUTOMATIC)
     await coordinator.async_run_evaluation("startup")
-    await coordinator.async_run_evaluation("poll")
+    await coordinator.async_run_evaluation("arrival", prompt_service="notify.mobile_app_test")
 
     prompts = [call for call in calls if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_COMFORT]
     assert len(prompts) == 1
@@ -193,13 +193,14 @@ async def test_comfort_prompt_resets_only_after_eligibility_changes(hass, coord_
     coordinator.only_cool_when_home = True
     await coordinator.async_set_mode(ControlMode.AUTOMATIC)
     await coordinator.async_run_evaluation("startup")
-    await coordinator.async_run_evaluation("poll")
+    await coordinator.async_run_evaluation("arrival", prompt_service="notify.mobile_app_test")
     assert len([call for call in calls if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_COMFORT]) == 1
 
     hass.states.async_set("zone.home", "0")
     await hass.async_block_till_done()
     hass.states.async_set("zone.home", "1")
     await hass.async_block_till_done()
+    await coordinator.async_run_evaluation("arrival", prompt_service="notify.mobile_app_test")
 
     prompts = [
         call
@@ -208,6 +209,56 @@ async def test_comfort_prompt_resets_only_after_eligibility_changes(hass, coord_
         and call.data.get("message") != "clear_notification"
     ]
     assert len(prompts) == 2
+
+
+async def test_startup_person_state_does_not_schedule_arrival_prompt(hass, coord_factory, monkeypatch) -> None:
+    from homeassistant.core import Event, EventStateChangedData
+    from pytest_homeassistant.common import async_mock_service
+
+    from custom_components.home_rules.const import CONF_NOTIFICATION_SERVICE
+
+    calls = async_mock_service(hass, "notify", "mobile_app_hippo16s")
+    hass.states.async_set("person.camille", "home", {"source": "device_tracker.camilles_phone"})
+    coordinator = await coord_factory(
+        options={CONF_NOTIFICATION_SERVICE: "notify.mobile_app_hippo16s"},
+    )
+
+    old = None
+    new = hass.states.get("person.camille")
+    assert new is not None
+    event = Event(
+        "state_changed",
+        EventStateChangedData(entity_id="person.camille", old_state=old, new_state=new),
+    )
+    coordinator._async_handle_occupancy_change(event)
+
+    assert coordinator._arrival_tasks == {}
+    assert not calls
+
+
+async def test_poll_does_not_create_arrival_prompt_while_already_home(hass, coord_factory) -> None:
+    from pytest_homeassistant.common import async_mock_service
+
+    from custom_components.home_rules.const import (
+        CONF_NOTIFICATION_SERVICE,
+        NOTIFICATION_TAG_COMFORT,
+        ControlMode,
+    )
+
+    calls = async_mock_service(hass, "notify", "mobile_app_hippo16s")
+    hass.states.async_set("zone.home", "1")
+    coordinator = await coord_factory(
+        climate="off",
+        generation="0",
+        temperature="26",
+        options={CONF_NOTIFICATION_SERVICE: "notify.mobile_app_hippo16s"},
+    )
+    coordinator.only_cool_when_home = True
+    await coordinator.async_set_mode(ControlMode.AUTOMATIC)
+    await coordinator.async_run_evaluation("startup")
+    await coordinator.async_run_evaluation("poll")
+
+    assert not [call for call in calls if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_COMFORT]
 
 
 async def test_comfort_action_waits_for_delayed_climate_state(hass, coord_factory) -> None:
@@ -234,6 +285,7 @@ async def test_comfort_action_waits_for_delayed_climate_state(hass, coord_factor
     coordinator.only_cool_when_home = True
     await coordinator.async_set_mode(ControlMode.AUTOMATIC)
     await coordinator.async_run_evaluation("startup")
+    await coordinator.async_run_evaluation("arrival", prompt_service="notify.mobile_app_test")
 
     hass.bus.async_fire(EVENT_MOBILE_APP_ACTION, {"action": ACTION_COMFORT_COOL})
     await hass.async_block_till_done()
@@ -359,7 +411,7 @@ async def test_comfort_prompt_waits_for_minimum_off_time(hass, coord_factory, fr
     assert not [call for call in calls if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_COMFORT]
 
     freezer.tick(timedelta(minutes=coordinator.parameters.reactivate_delay))
-    await coordinator.async_run_evaluation("poll")
+    await coordinator.async_run_evaluation("arrival", prompt_service="notify.mobile_app_hippo16s")
     assert len([call for call in calls if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_COMFORT]) == 1
 
 
