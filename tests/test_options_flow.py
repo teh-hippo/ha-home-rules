@@ -47,6 +47,7 @@ def _valid_options_input() -> dict[str, str | int | float]:
 async def test_options_flow_updates_values_and_accepts_notify_service(hass, mock_entry) -> None:
     """Options flow should accept valid inputs and persist selected notify service."""
     from custom_components.home_rules.const import (
+        CONF_COMFORT_NOTIFICATION_SERVICE,
         CONF_NOTIFICATION_SERVICE,
         CONF_REACTIVATE_DELAY_MINUTES,
         CONF_SOLAR_RUN_ON_MINUTES,
@@ -56,6 +57,7 @@ async def test_options_flow_updates_values_and_accepts_notify_service(hass, mock
         return None
 
     hass.services.async_register("notify", "mobile_app_test", _notify_service)
+    hass.services.async_register("notify", "family", _notify_service)
 
     result = await hass.config_entries.options.async_init(mock_entry.entry_id)
     assert result["type"] is FlowResultType.FORM
@@ -63,12 +65,14 @@ async def test_options_flow_updates_values_and_accepts_notify_service(hass, mock
 
     user_input = _valid_options_input()
     user_input[CONF_NOTIFICATION_SERVICE] = "notify.mobile_app_test"
+    user_input[CONF_COMFORT_NOTIFICATION_SERVICE] = "notify.family"
     user_input[CONF_REACTIVATE_DELAY_MINUTES] = 12.5
     user_input[CONF_SOLAR_RUN_ON_MINUTES] = 37
     result = await hass.config_entries.options.async_configure(result["flow_id"], user_input)
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"][CONF_NOTIFICATION_SERVICE] == "notify.mobile_app_test"
+    assert result["data"][CONF_COMFORT_NOTIFICATION_SERVICE] == "notify.family"
     assert result["data"][CONF_REACTIVATE_DELAY_MINUTES] == 12.5
     assert result["data"][CONF_SOLAR_RUN_ON_MINUTES] == 37
 

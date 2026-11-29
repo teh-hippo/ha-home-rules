@@ -8,6 +8,7 @@ from contextlib import suppress
 from copy import deepcopy
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, time, timedelta
+from functools import partial
 from math import isfinite
 from typing import Any
 
@@ -82,10 +83,13 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         self._target_notified = self._manual_target_armed = False
         self._comfort_prompt_sent = self._live_activity_active = False
         self._live_activity_mode: str | None = None
+        self._comfort_prompt_service: str | None = None
+        self._live_activity_service: str | None = None
         self._climate_unsub: CALLBACK_TYPE | None = None; self._climate_write_in_progress = False
         self._occupancy_unsub: CALLBACK_TYPE | None = None
         self._mobile_action_unsub: CALLBACK_TYPE | None = None
         self._climate_tasks: set[asyncio.Task[Any]] = set()
+        self._arrival_tasks: dict[str, asyncio.Task[None]] = {}
         self._automatic_setpoint: float | None = None; self._adjusted_setpoint: float | None = None; self._observed_setpoint: float | None = None
         self._store = Store[dict[str, Any]](hass, c.STORAGE_VERSION, f"{c.DOMAIN}_{config_entry.entry_id}")
         interval = timedelta(seconds=int(config_entry.options.get(c.CONF_EVAL_INTERVAL, c.DEFAULT_EVAL_INTERVAL))); name = f"{c.DOMAIN} ({config_entry.entry_id})"
@@ -141,8 +145,10 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         self._target_notified = bool(stored.get("target_notified", stored.get("timer_target_notified", False)))
         self._manual_target_armed = bool(stored.get("manual_target_armed", False))
         self._comfort_prompt_sent = bool(stored.get("comfort_prompt_sent", False))
+        self._comfort_prompt_service = stored.get("comfort_prompt_service")
         self._live_activity_active = bool(stored.get("live_activity_active", False))
         self._live_activity_mode = stored.get("live_activity_mode")
+        self._live_activity_service = stored.get("live_activity_service")
         last_target = self._recent[0].get("target_temperature") if self._recent and self._auto_mode else None
         self._automatic_setpoint = self._valid_setpoint(stored.get("automatic_setpoint", last_target))
         self._adjusted_setpoint = self._valid_setpoint(stored.get("adjusted_setpoint"))
@@ -152,7 +158,8 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             with suppress(TypeError, ValueError): self._parameters[str(k)] = float(v)
         if self._climate_unsub is None:
             self._climate_unsub = async_track_state_change_event(self.hass, [self._entity_id(c.CONF_CLIMATE_ENTITY_ID)], self._async_handle_climate_change)
-            self._occupancy_unsub = async_track_state_change_event(self.hass, [self.occupancy_entity_id], self._async_handle_occupancy_change)
+            person_entities = [state.entity_id for state in self.hass.states.async_all("person")]
+            self._occupancy_unsub = async_track_state_change_event(self.hass, list(dict.fromkeys([self.occupancy_entity_id, *person_entities])), self._async_handle_occupancy_change)
             self._mobile_action_unsub = self.hass.bus.async_listen(c.EVENT_MOBILE_APP_ACTION, self._async_handle_mobile_action)
             self.config_entry.async_on_unload(self._unsubscribe_climate)
 
@@ -163,6 +170,10 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         for task in tasks: task.cancel()
         if tasks: await asyncio.gather(*tasks, return_exceptions=True)
         self._climate_tasks.clear()
+        arrival_tasks = tuple(self._arrival_tasks.values())
+        for task in arrival_tasks: task.cancel()
+        if arrival_tasks: await asyncio.gather(*arrival_tasks, return_exceptions=True)
+        self._arrival_tasks.clear()
     def _unsubscribe_climate(self) -> None:
         if self._climate_unsub is not None: self._climate_unsub(); self._climate_unsub = None
         if self._occupancy_unsub is not None: self._occupancy_unsub(); self._occupancy_unsub = None
@@ -209,7 +220,22 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
 
     @callback
     def _async_handle_occupancy_change(self, event: Event[EventStateChangedData]) -> None:
-        if self._initialized and event.data["old_state"] != event.data["new_state"]:
+        old, new = event.data["old_state"], event.data["new_state"]
+        entity_id = event.data["entity_id"]
+        if entity_id.startswith("person.") and new is not None:
+            previous = str(old.state).lower() if old is not None else ""
+            current = str(new.state).lower()
+            if previous != "home" and current == "home":
+                if task := self._arrival_tasks.pop(entity_id, None): task.cancel()
+                task = self.hass.async_create_background_task(self._async_run_arrival_prompt(entity_id, new.last_changed), f"home_rules arrival {entity_id}")
+                self._arrival_tasks[entity_id] = task; task.add_done_callback(partial(self._arrival_task_done, entity_id))
+            elif previous == "home" and current != "home":
+                if task := self._arrival_tasks.pop(entity_id, None): task.cancel()
+            if self._initialized and entity_id == self.occupancy_entity_id:
+                task = self.hass.async_create_task(self._async_run_occupancy_evaluation(), "home_rules occupancy change")
+                self._climate_tasks.add(task); task.add_done_callback(self._climate_tasks.discard)
+            return
+        if self._initialized and old != new:
             task = self.hass.async_create_task(self._async_run_occupancy_evaluation(), "home_rules occupancy change")
             self._climate_tasks.add(task); task.add_done_callback(self._climate_tasks.discard)
 
@@ -224,8 +250,29 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         try: await self.async_run_evaluation("occupancy")
         except UpdateFailed as err: self.async_set_update_error(err)
 
+    @callback
+    def _arrival_task_done(self, person_entity_id: str, task: asyncio.Task[None]) -> None:
+        if self._arrival_tasks.get(person_entity_id) is task: self._arrival_tasks.pop(person_entity_id, None)
+
+    async def _async_run_arrival_prompt(self, person_entity_id: str, arrived_at: datetime) -> None:
+        await asyncio.sleep(60)
+        person = self.hass.states.get(person_entity_id)
+        if person is None or str(person.state).lower() != "home" or person.last_changed != arrived_at: return
+        source = str(person.attributes.get("source", "")).strip()
+        service = self._notify_service_from_tracker(source)
+        if service is None: return
+        try: await self.async_run_evaluation("arrival", prompt_service=service)
+        except UpdateFailed as err: self.async_set_update_error(err)
+
+    def _notify_service_from_tracker(self, source: str) -> str | None:
+        if not source.startswith("device_tracker."): return None
+        service = f"notify.mobile_app_{source.split('.', 1)[1]}"
+        return service if self.hass.services.has_service("notify", service.split(".", 1)[1]) else None
+
     async def _async_handle_comfort_action(self, action: str) -> None:
-        await self._clear_notification(c.NOTIFICATION_TAG_COMFORT)
+        if not self._comfort_prompt_sent and action != c.ACTION_COMFORT_DISMISS: return
+        service = self._comfort_prompt_service or self.comfort_notification_service
+        await self._clear_notification(c.NOTIFICATION_TAG_COMFORT, service=service)
         if action == c.ACTION_COMFORT_DISMISS: return
         try:
             home, _ = self._build_home_input()
@@ -242,7 +289,7 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             await self._save_state()
         except (HomeAssistantError, ValueError, ConfigEntryNotReady) as err:
             c.LOGGER.warning("Could not apply comfort prompt action: %s", err)
-    async def async_run_evaluation(self, trigger: str = "manual") -> None: self.async_set_updated_data(await self._evaluate_with_error_handling(trigger))
+    async def async_run_evaluation(self, trigger: str = "manual", prompt_service: str | None = None) -> None: self.async_set_updated_data(await self._evaluate_with_error_handling(trigger, prompt_service))
 
     async def _async_run_climate_evaluation(self) -> None:
         try: await self.async_run_evaluation("climate")
@@ -251,14 +298,14 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
     async def _async_update_data(self) -> CoordinatorData:
         return await self._evaluate_with_error_handling("poll")
 
-    async def _evaluate_with_error_handling(self, trigger: str) -> CoordinatorData:
-        try: return await self._evaluate(trigger)
+    async def _evaluate_with_error_handling(self, trigger: str, prompt_service: str | None = None) -> CoordinatorData:
+        try: return await self._evaluate(trigger, prompt_service)
         except ConfigEntryNotReady as err: raise UpdateFailed(str(err)) from err
         except Exception as err:  # noqa: BLE001
             self._create_issue(c.ISSUE_RUNTIME, {"error": str(err)})
             raise UpdateFailed(translation_domain=c.DOMAIN, translation_key="update_failed", translation_placeholders={"error": str(err)}) from err
 
-    async def _evaluate(self, trigger: str) -> CoordinatorData:
+    async def _evaluate(self, trigger: str, prompt_service: str | None = None) -> CoordinatorData:
         async with self._lock:
             now = dt_util.utcnow().isoformat(); self._fallback_inputs = {}; self._clear_issue(c.ISSUE_ENTITY_UNAVAILABLE); home, _ = self._build_home_input(); params = self.parameters
             if home.aircon_mode not in (AirconMode.OFF, AirconMode.UNKNOWN) and self._aircon_run_started_at is None: self._remember_aircon_run_start()
@@ -287,7 +334,7 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             if previous is not None and previous != self._session.last and adjustment is not HomeOutput.RESET and (self._first_refresh_done or adjustment is not HomeOutput.TIMER): self._last_changed = now; await self._maybe_notify(previous, current, adjustment)
             await self._sync_live_activity(home, timer)
             await self._maybe_notify_target(home, adjustment, params)
-            await self._maybe_prompt_for_comfort(home, adjustment)
+            await self._maybe_prompt_for_comfort(home, adjustment, prompt_service)
             mode = HomeOutput.TIMER if timer is not None and home.enabled else self._session.last or current
             record = {"time": now, "trigger": trigger, "current": current.value, "adjustment": adjustment.value, "mode": mode.value, "reason": reason, "dry_run": is_monitor, "control_mode": self.control_mode.value, "power_policy": self.power_policy.value, "target_temperature": target_temperature, "adjusted_setpoint": self._adjusted_setpoint, "stop_at_comfort_temperature": params.stop_at_comfort_temperature, "automatic_target_notifications": self.automatic_target_notifications, "raw_generation": home.generation, "smoothed_generation": round(smoothed_gen, 1), "fallback_inputs": dict(self._fallback_inputs), "reactivate_delay_remaining": max(0.0, self._session.reactivate_at - home.now), "solar_run_on_deadline": self._session.solar_run_on_deadline(params)} | {k: getattr(home, k) for k in _HOME_RECORD_FIELDS} | {k: getattr(self._session, k) for k in _SESSION_RECORD_FIELDS}
             record["parameters"] = asdict(params)
@@ -302,8 +349,12 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         if new == HomeOutput.TIMER.value: return
         await self._send_notification({"title": f"{icon} Aircon → {new}", "message": f"Switched from {previous.value} to {new}"})
 
-    async def _send_notification(self, data: dict[str, Any]) -> bool:
-        service = str(self.config_entry.options.get(c.CONF_NOTIFICATION_SERVICE, "")).strip()
+    @property
+    def comfort_notification_service(self) -> str:
+        return str(self.config_entry.options.get(c.CONF_COMFORT_NOTIFICATION_SERVICE, self.config_entry.options.get(c.CONF_NOTIFICATION_SERVICE, ""))).strip()
+
+    async def _send_notification(self, data: dict[str, Any], service: str | None = None) -> bool:
+        service = service if service is not None else str(self.config_entry.options.get(c.CONF_NOTIFICATION_SERVICE, "")).strip()
         if not service: self._clear_issue(c.ISSUE_NOTIFICATION_SERVICE); return False
         domain, name = service.split(".", 1) if "." in service else ("notify", service)
         if not self.hass.services.has_service(domain, name): self._create_issue(c.ISSUE_NOTIFICATION_SERVICE, {"service": service}); return False
@@ -312,12 +363,13 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         except (HomeAssistantError, TimeoutError): self._create_issue(c.ISSUE_NOTIFICATION_SERVICE, {"service": service}); return False
         return True
 
-    async def _clear_notification(self, tag: str) -> bool:
-        return await self._send_notification({"message": "clear_notification", "data": {"tag": tag}})
+    async def _clear_notification(self, tag: str, *, service: str | None = None) -> bool:
+        return await self._send_notification({"message": "clear_notification", "data": {"tag": tag}}, service)
 
     async def _sync_live_activity(self, home: HomeInput, timer: datetime | None) -> None:
         if timer is None:
-            if self._live_activity_active and await self._clear_notification(c.NOTIFICATION_TAG_TIMER):
+            service = self._live_activity_service or self.comfort_notification_service
+            if self._live_activity_active and await self._clear_notification(c.NOTIFICATION_TAG_TIMER, service=service):
                 self._live_activity_active = False; self._live_activity_mode = None
             return
         mode = home.aircon_mode.value
@@ -337,10 +389,11 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
                 "silent": self._live_activity_active,
             },
         }
-        if await self._send_notification(data):
-            self._live_activity_active = True; self._live_activity_mode = mode
+        if await self._send_notification(data, self.comfort_notification_service):
+            self._live_activity_active = True; self._live_activity_mode = mode; self._live_activity_service = self.comfort_notification_service
 
-    async def _maybe_prompt_for_comfort(self, home: HomeInput, adjustment: HomeOutput) -> None:
+    async def _maybe_prompt_for_comfort(self, home: HomeInput, adjustment: HomeOutput, prompt_service: str | None = None) -> None:
+        if prompt_service is None and self._arrival_tasks: return
         eligible = (
             self.control_mode is c.ControlMode.AUTOMATIC
             and home.enabled
@@ -353,11 +406,16 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             and adjustment is HomeOutput.NO_CHANGE
         )
         if not eligible:
-            if self._comfort_prompt_sent and await self._clear_notification(c.NOTIFICATION_TAG_COMFORT): self._comfort_prompt_sent = False
+            if self._comfort_prompt_sent and await self._clear_notification(c.NOTIFICATION_TAG_COMFORT, service=self._comfort_prompt_service or self.comfort_notification_service): self._comfort_prompt_sent = False; self._comfort_prompt_service = None
             elif not eligible: self._comfort_prompt_sent = False
             return
-        if self._comfort_prompt_sent: return
+        if self._comfort_prompt_sent:
+            if prompt_service is None or self._comfort_prompt_service == prompt_service: return
+            await self._clear_notification(c.NOTIFICATION_TAG_COMFORT, service=self._comfort_prompt_service or self.comfort_notification_service)
+            self._comfort_prompt_sent = False; self._comfort_prompt_service = None
         mode = "Dry" if self.dry_mode_enabled and home.humidity_available and home.humidity is not None and home.humidity >= self.parameters.dry_mode_humidity_cutoff else "Cool"
+        service = prompt_service or self.comfort_notification_service
+        if not service: return
         sent = await self._send_notification({
             "title": "Cool the house?",
             "message": f"It is {home.temperature:g}°C inside. Home Rules cannot cool under the current energy policy. Run {mode} for one hour?",
@@ -368,8 +426,8 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
                     {"action": c.ACTION_COMFORT_DISMISS, "title": "Not now"},
                 ],
             },
-        })
-        if sent: self._comfort_prompt_sent = True
+        }, service)
+        if sent: self._comfort_prompt_sent = True; self._comfort_prompt_service = service
 
     async def _maybe_notify_target(self, home: HomeInput, adjustment: HomeOutput, params: RuleParameters) -> None:
         if self._target_notified or home.aircon_mode not in (AirconMode.COOL, AirconMode.DRY): return
@@ -640,7 +698,7 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
     async def _save_state(self) -> None:
         session = asdict(self._session); session["last"] = self._session.last.value if self._session.last else None
         history_size = max(1, int(self.config_entry.options.get(c.CONF_SMOOTHING_WINDOW, c.DEFAULT_SMOOTHING_WINDOW)))
-        await self._store.async_save({"controls": {"mode": self.control_mode.value, c.CONF_POWER_POLICY: self.power_policy.value, "cooling_enabled": self.cooling_enabled, c.CONF_DRY_MODE_ENABLED: self.dry_mode_enabled, c.CONF_ONLY_COOL_WHEN_HOME: self.only_cool_when_home, c.CONF_ALLOW_AWAY_BATTERY_COOLING: self.allow_away_battery_cooling, c.CONF_AFTERNOON_COOLING_ENABLED: self.afternoon_cooling_enabled, c.CONF_STOP_AT_COMFORT_TEMPERATURE: self.stop_at_comfort_temperature, c.CONF_AUTOMATIC_TARGET_NOTIFICATIONS: self.automatic_target_notifications}, "session": session, "auto_mode": self._auto_mode, "last_changed": self._last_changed, "recent_evaluations": list(self._recent)[:history_size], "aircon_run_started_at": self._aircon_run_started_at and self._aircon_run_started_at.isoformat(), "aircon_timer_finishes_at": self._aircon_timer_finishes_at and self._aircon_timer_finishes_at.isoformat(), "target_notified": self._target_notified, "manual_target_armed": self._manual_target_armed, "comfort_prompt_sent": self._comfort_prompt_sent, "live_activity_active": self._live_activity_active, "live_activity_mode": self._live_activity_mode, "automatic_setpoint": self._automatic_setpoint, "adjusted_setpoint": self._adjusted_setpoint, "parameters": dict(self._parameters)})
+        await self._store.async_save({"controls": {"mode": self.control_mode.value, c.CONF_POWER_POLICY: self.power_policy.value, "cooling_enabled": self.cooling_enabled, c.CONF_DRY_MODE_ENABLED: self.dry_mode_enabled, c.CONF_ONLY_COOL_WHEN_HOME: self.only_cool_when_home, c.CONF_ALLOW_AWAY_BATTERY_COOLING: self.allow_away_battery_cooling, c.CONF_AFTERNOON_COOLING_ENABLED: self.afternoon_cooling_enabled, c.CONF_STOP_AT_COMFORT_TEMPERATURE: self.stop_at_comfort_temperature, c.CONF_AUTOMATIC_TARGET_NOTIFICATIONS: self.automatic_target_notifications}, "session": session, "auto_mode": self._auto_mode, "last_changed": self._last_changed, "recent_evaluations": list(self._recent)[:history_size], "aircon_run_started_at": self._aircon_run_started_at and self._aircon_run_started_at.isoformat(), "aircon_timer_finishes_at": self._aircon_timer_finishes_at and self._aircon_timer_finishes_at.isoformat(), "target_notified": self._target_notified, "manual_target_armed": self._manual_target_armed, "comfort_prompt_sent": self._comfort_prompt_sent, "comfort_prompt_service": self._comfort_prompt_service, "live_activity_active": self._live_activity_active, "live_activity_mode": self._live_activity_mode, "live_activity_service": self._live_activity_service, "automatic_setpoint": self._automatic_setpoint, "adjusted_setpoint": self._adjusted_setpoint, "parameters": dict(self._parameters)})
 
     def _create_issue(self, issue: str, placeholders: dict[str, str]) -> None:
         ir.async_create_issue(self.hass, c.DOMAIN, f"{self.config_entry.entry_id}_{issue}", is_fixable=False, is_persistent=False, severity=ir.IssueSeverity.ERROR, translation_key=issue, translation_placeholders=placeholders)

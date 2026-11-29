@@ -63,7 +63,8 @@
           "solar_run_on_minutes": "Solar run-on allowance (minutes)",
           "smoothing_window": "Smoothing window (evaluations)",
           "grid_invert": "Grid sensor reports export as positive (invert sign)",
-          "notification_service": "Notification service (optional)"
+          "notification_service": "Diagnostics notification service (optional)",
+          "comfort_notification_service": "Comfort prompts and aircon timer service (optional)"
         }
       }
     }

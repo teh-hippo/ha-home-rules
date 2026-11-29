@@ -1,5 +1,7 @@
 """Notification behaviour regression tests."""
 
+import asyncio
+
 import pytest
 
 
@@ -247,6 +249,85 @@ async def test_comfort_action_waits_for_delayed_climate_state(hass, coord_factor
     assert coordinator.data.mode.value == "Timer"
     assert not coordinator.data.auto_mode
     assert any(call.data.get("data", {}).get("live_update") is True for call in calls)
+
+
+async def test_arrival_prompt_targets_arriving_person_then_timer_targets_family(
+    hass, coord_factory, monkeypatch
+) -> None:
+    from pytest_homeassistant.common import async_mock_service
+
+    from custom_components.home_rules.const import (
+        ACTION_COMFORT_COOL,
+        CONF_COMFORT_NOTIFICATION_SERVICE,
+        CONF_NOTIFICATION_SERVICE,
+        EVENT_MOBILE_APP_ACTION,
+        NOTIFICATION_TAG_COMFORT,
+        NOTIFICATION_TAG_TIMER,
+        ControlMode,
+    )
+
+    release = asyncio.Event()
+    original_sleep = asyncio.sleep
+
+    async def wait_for_arrival(_: float) -> None:
+        await release.wait()
+
+    monkeypatch.setattr("custom_components.home_rules.coordinator.asyncio.sleep", wait_for_arrival)
+    debug = async_mock_service(hass, "notify", "mobile_app_hippo16s")
+    person = async_mock_service(hass, "notify", "mobile_app_camilles_phone")
+    family = async_mock_service(hass, "notify", "family")
+    async_mock_service(hass, "climate", "turn_off")
+    hass.states.async_set("person.camille", "not_home", {"source": "device_tracker.camilles_phone"})
+    hass.states.async_set("zone.home", "0")
+    coordinator = await coord_factory(
+        climate="off",
+        generation="0",
+        temperature="26",
+        options={
+            CONF_NOTIFICATION_SERVICE: "notify.mobile_app_hippo16s",
+            CONF_COMFORT_NOTIFICATION_SERVICE: "notify.family",
+        },
+    )
+    coordinator.only_cool_when_home = True
+    await coordinator.async_set_mode(ControlMode.AUTOMATIC)
+    await coordinator.async_run_evaluation("startup")
+
+    hass.states.async_set("person.camille", "home", {"source": "device_tracker.camilles_phone"})
+    hass.states.async_set("zone.home", "1")
+    await original_sleep(0)
+    assert not person
+    assert not family
+    arrival_task = next(iter(coordinator._arrival_tasks.values()))
+
+    release.set()
+    await arrival_task
+    await hass.async_block_till_done()
+    person_prompts = [call for call in person if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_COMFORT]
+    assert len(person_prompts) == 1
+    assert not [call for call in family if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_COMFORT]
+    assert not [call for call in debug if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_COMFORT]
+
+    hass.bus.async_fire(EVENT_MOBILE_APP_ACTION, {"action": ACTION_COMFORT_COOL})
+    await hass.async_block_till_done()
+    hass.states.async_set("climate.test", "cool")
+    await hass.async_block_till_done()
+    assert (
+        len(
+            [
+                call
+                for call in family
+                if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_TIMER
+                and call.data.get("data", {}).get("live_update") is True
+            ]
+        )
+        == 1
+    )
+    assert not [
+        call
+        for call in debug
+        if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_TIMER
+        and call.data.get("data", {}).get("live_update") is True
+    ]
 
 
 async def test_live_activity_uses_one_countdown_and_clears_at_off(hass, coord_factory, virtual_climates) -> None:
