@@ -611,6 +611,7 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             and home.temperature_available
             and home.temperature is not None
             and home.temperature >= self.parameters.temperature_threshold
+            and home.now >= self._session.reactivate_at
             and adjustment is HomeOutput.NO_CHANGE
         )
         if not eligible:

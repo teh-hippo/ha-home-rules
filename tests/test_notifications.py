@@ -336,6 +336,33 @@ async def test_arrival_prompt_and_timer_use_configured_hippo_service(hass, coord
     ]
 
 
+async def test_comfort_prompt_waits_for_minimum_off_time(hass, coord_factory, freezer) -> None:
+    from datetime import timedelta
+
+    from homeassistant.util import dt as dt_util
+    from pytest_homeassistant.common import async_mock_service
+
+    from custom_components.home_rules.const import CONF_NOTIFICATION_SERVICE, NOTIFICATION_TAG_COMFORT, ControlMode
+
+    calls = async_mock_service(hass, "notify", "mobile_app_hippo16s")
+    hass.states.async_set("zone.home", "1")
+    coordinator = await coord_factory(
+        climate="off",
+        generation="0",
+        temperature="26",
+        options={CONF_NOTIFICATION_SERVICE: "notify.mobile_app_hippo16s"},
+    )
+    coordinator.only_cool_when_home = True
+    await coordinator.async_set_mode(ControlMode.AUTOMATIC)
+    coordinator._session.record_stop(dt_util.utcnow().timestamp(), coordinator.parameters.reactivate_delay)
+    await coordinator.async_run_evaluation("poll")
+    assert not [call for call in calls if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_COMFORT]
+
+    freezer.tick(timedelta(minutes=coordinator.parameters.reactivate_delay))
+    await coordinator.async_run_evaluation("poll")
+    assert len([call for call in calls if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_COMFORT]) == 1
+
+
 async def test_live_activity_uses_one_countdown_and_clears_at_off(hass, coord_factory, virtual_climates) -> None:
     from homeassistant.components.climate import HVACMode
     from pytest_homeassistant.common import async_mock_service
