@@ -111,8 +111,8 @@ If Forecast.Solar is not configured, Home Rules raises a repair and continues no
 The forecast only selects a window.
 Live generation, grid and battery sensors still authorise each evaluation.
 While the selected comfort occupant is away, the policy prioritises battery charging and blocks a new battery-backed start until the existing full-battery away exception's conditions are met.
-While the selected comfort occupant is home, a late comfort top-up can use the battery down to the separate **Central Cooling Battery Reserve**, default 40%, and stops at Comfort Temperature (24°C by default) rather than chasing the 22°C ideal target.
-This reserve applies only to Home Rules central cooling; it does not change GoodWe export or inverter reserve settings.
+While someone is home, a late comfort top-up can use the battery down to the separate **Afternoon Battery Reserve**, default 40%, and stops at Comfort Temperature rather than chasing Ideal Temperature.
+This reserve applies only to the forecast-selected afternoon window; it does not change GoodWe export or inverter reserve settings.
 
 An existing run may bridge a solar interruption for no longer than the existing paid-power tolerance when Forecast.Solar predicts recovery during that interval.
 Sustained grid import, missing live battery/occupancy data, no forecast recovery or a breached reserve stops the afternoon policy.

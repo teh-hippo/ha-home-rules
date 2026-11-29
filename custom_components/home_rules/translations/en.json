@@ -182,7 +182,7 @@
         "name": "Battery Reserve"
       },
       "afternoon_battery_reserve": {
-        "name": "Central Cooling Battery Reserve"
+        "name": "Afternoon Battery Reserve"
       }
     }
   },
@@ -194,7 +194,7 @@
       "message": "Battery Reserve must be lower than the Battery Full Threshold, and both must be between 0% and 100%."
     },
     "invalid_afternoon_range": {
-      "message": "Central cooling reserve must be between 0% and 100%."
+      "message": "Afternoon battery reserve must be between 0% and 100%."
     },
     "update_failed": {
       "message": "Failed to evaluate Home Rules: {error}"
