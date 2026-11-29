@@ -1,6 +1,14 @@
 # CHANGELOG
 
 
+## v4.10.1 (2026-11-29)
+
+### Bug Fixes
+
+- Migrate removed afternoon controls
+  ([`266c3c7`](https://github.com/teh-hippo/ha-home-rules/commit/266c3c7ac8383d63de47a52104a7ea337aa62b45))
+
+
 ## v4.10.0 (2026-11-29)
 
 ### Features
