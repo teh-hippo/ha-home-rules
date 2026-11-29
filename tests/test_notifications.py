@@ -237,8 +237,9 @@ async def test_comfort_action_waits_for_delayed_climate_state(hass, coord_factor
 
     hass.bus.async_fire(EVENT_MOBILE_APP_ACTION, {"action": ACTION_COMFORT_COOL})
     await hass.async_block_till_done()
-    assert coordinator._aircon_timer_finishes_at is not None
-    assert coordinator._session.last.value == "Timer"
+    assert coordinator._comfort_action_pending
+    assert coordinator._aircon_timer_finishes_at is None
+    assert coordinator._session.last.value == "Off"
 
     hass.states.async_set("climate.test", "cool")
     await hass.async_block_till_done()
@@ -248,6 +249,7 @@ async def test_comfort_action_waits_for_delayed_climate_state(hass, coord_factor
     assert coordinator._aircon_timer_finishes_at == state.last_changed + timedelta(minutes=60)
     assert coordinator.data.mode.value == "Timer"
     assert not coordinator.data.auto_mode
+    assert not coordinator._comfort_action_pending
     assert any(call.data.get("data", {}).get("live_update") is True for call in calls)
 
 
@@ -447,10 +449,12 @@ async def test_full_status_activity_tracks_automatic_run(hass, coord_factory, vi
     completion = [
         call
         for call in hippo
-        if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_TIMER and call.data.get("message") == "Aircon off"
+        if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_TIMER
+        and str(call.data.get("message", "")).startswith("Aircon off")
     ]
     assert len(completion) == 1
     assert "actions" not in completion[0].data["data"]
+    assert completion[0].data["message"] == "Aircon off · Room 25°C · Battery unknown"
 
 
 async def test_live_activity_migrates_to_new_comfort_service(hass, coord_factory, virtual_climates) -> None:
@@ -606,10 +610,12 @@ async def test_timer_completion_stays_for_five_minutes_before_clear(
         call
         for call in calls
         if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_TIMER
-        and call.data.get("message") == "Timer complete · Aircon off"
+        and str(call.data.get("message", "")).startswith("Timer complete · Aircon off")
     ]
     assert len(completed) == 1
     assert "actions" not in completed[0].data["data"]
+    assert "Room 25°C" in completed[0].data["message"]
+    assert "Battery unknown" in completed[0].data["message"]
     assert hass.states.get(climate.entity_id).state == HVACMode.OFF
 
     freezer.tick(timedelta(minutes=5))
