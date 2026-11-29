@@ -1,6 +1,19 @@
 # CHANGELOG
 
 
+## v4.6.0 (2026-11-29)
+
+### Chores
+
+- **deps**: Lock file maintenance
+  ([`6e3f54d`](https://github.com/teh-hippo/ha-home-rules/commit/6e3f54dcb9d63d0af6bdda6ecf83f866cddaeadf))
+
+### Features
+
+- Add comfort prompts and live aircon timer
+  ([`f3742dc`](https://github.com/teh-hippo/ha-home-rules/commit/f3742dcb40ea47cecaf41ed5b20296cd04a49f7e))
+
+
 ## v4.5.5 (2026-11-28)
 
 ### Bug Fixes
