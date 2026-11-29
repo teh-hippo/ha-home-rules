@@ -1,6 +1,14 @@
 # CHANGELOG
 
 
+## v4.7.0 (2026-11-29)
+
+### Features
+
+- Route comfort notifications by audience
+  ([`23b088e`](https://github.com/teh-hippo/ha-home-rules/commit/23b088eef4ab5348b59fd323941f89b1495a15f9))
+
+
 ## v4.6.1 (2026-11-29)
 
 ### Bug Fixes
