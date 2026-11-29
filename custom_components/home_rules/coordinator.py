@@ -333,16 +333,10 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         await asyncio.sleep(60)
         person = self.hass.states.get(person_entity_id)
         if person is None or str(person.state).lower() != "home" or person.last_changed != arrived_at: return
-        source = str(person.attributes.get("source", "")).strip()
-        service = self._notify_service_from_tracker(source)
-        if service is None: return
+        service = self.comfort_notification_service
+        if not service: return
         try: await self.async_run_evaluation("arrival", prompt_service=service)
         except UpdateFailed as err: self.async_set_update_error(err)
-
-    def _notify_service_from_tracker(self, source: str) -> str | None:
-        if not source.startswith("device_tracker."): return None
-        service = f"notify.mobile_app_{source.split('.', 1)[1]}"
-        return service if self.hass.services.has_service("notify", service.split(".", 1)[1]) else None
 
     async def _async_handle_comfort_action(self, action: str) -> None:
         if not self._comfort_prompt_sent and action != c.ACTION_COMFORT_DISMISS: return

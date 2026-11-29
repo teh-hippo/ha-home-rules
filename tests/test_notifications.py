@@ -253,9 +253,7 @@ async def test_comfort_action_waits_for_delayed_climate_state(hass, coord_factor
     assert any(call.data.get("data", {}).get("live_update") is True for call in calls)
 
 
-async def test_arrival_prompt_targets_arriving_person_then_timer_targets_family(
-    hass, coord_factory, monkeypatch
-) -> None:
+async def test_arrival_prompt_and_timer_use_configured_hippo_service(hass, coord_factory, monkeypatch) -> None:
     from pytest_homeassistant.common import async_mock_service
 
     from custom_components.home_rules.const import (
@@ -276,7 +274,7 @@ async def test_arrival_prompt_targets_arriving_person_then_timer_targets_family(
 
     monkeypatch.setattr("custom_components.home_rules.coordinator.asyncio.sleep", wait_for_arrival)
     debug = async_mock_service(hass, "notify", "mobile_app_hippo16s")
-    person = async_mock_service(hass, "notify", "mobile_app_camilles_phone")
+    camille = async_mock_service(hass, "notify", "mobile_app_camilles_phone")
     family = async_mock_service(hass, "notify", "family")
     async_mock_service(hass, "climate", "turn_off")
     hass.states.async_set("person.camille", "not_home", {"source": "device_tracker.camilles_phone"})
@@ -287,7 +285,7 @@ async def test_arrival_prompt_targets_arriving_person_then_timer_targets_family(
         temperature="26",
         options={
             CONF_NOTIFICATION_SERVICE: "notify.mobile_app_hippo16s",
-            CONF_COMFORT_NOTIFICATION_SERVICE: "notify.family",
+            CONF_COMFORT_NOTIFICATION_SERVICE: "notify.mobile_app_hippo16s",
         },
     )
     coordinator.only_cool_when_home = True
@@ -297,17 +295,17 @@ async def test_arrival_prompt_targets_arriving_person_then_timer_targets_family(
     hass.states.async_set("person.camille", "home", {"source": "device_tracker.camilles_phone"})
     hass.states.async_set("zone.home", "1")
     await original_sleep(0)
-    assert not person
+    assert not camille
     assert not family
     arrival_task = next(iter(coordinator._arrival_tasks.values()))
 
     release.set()
     await arrival_task
     await hass.async_block_till_done()
-    person_prompts = [call for call in person if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_COMFORT]
-    assert len(person_prompts) == 1
+    hippo_prompts = [call for call in debug if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_COMFORT]
+    assert len(hippo_prompts) == 1
+    assert not [call for call in camille if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_COMFORT]
     assert not [call for call in family if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_COMFORT]
-    assert not [call for call in debug if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_COMFORT]
 
     hass.bus.async_fire(EVENT_MOBILE_APP_ACTION, {"action": ACTION_COMFORT_COOL})
     await hass.async_block_till_done()
@@ -317,7 +315,7 @@ async def test_arrival_prompt_targets_arriving_person_then_timer_targets_family(
         len(
             [
                 call
-                for call in family
+                for call in debug
                 if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_TIMER
                 and call.data.get("data", {}).get("live_update") is True
             ]
@@ -326,7 +324,13 @@ async def test_arrival_prompt_targets_arriving_person_then_timer_targets_family(
     )
     assert not [
         call
-        for call in debug
+        for call in family
+        if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_TIMER
+        and call.data.get("data", {}).get("live_update") is True
+    ]
+    assert not [
+        call
+        for call in camille
         if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_TIMER
         and call.data.get("data", {}).get("live_update") is True
     ]

@@ -137,7 +137,7 @@ When the house is above Comfort Temperature, someone is home, and automatic rule
 Approving starts the best-fit mode for the configured manual timer; Dry is used when humidity is suitable, otherwise Cool.
 Ignoring the prompt suppresses repeats until the house leaves and re-enters the eligible state.
 Occupancy changes trigger an immediate evaluation, rather than waiting for the next poll.
-An arrival prompt waits for one continuous minute and targets the arriving person's Companion notify service when Home Assistant exposes the mapping.
+An arrival prompt waits for one continuous minute and uses the configured comfort notification service.
 Hot-house prompts without an attributable arrival and timer Live Activities use the configured family/comfort service; diagnostic notifications remain separate.
 
 With **Only Cool When Home** enabled, Home Rules may end a manual run early after a confirmed departure if there is live solar, no grid import, and the battery is measurably charging below the configured full threshold.
