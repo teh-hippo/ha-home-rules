@@ -1,6 +1,14 @@
 # CHANGELOG
 
 
+## v4.10.2 (2026-11-29)
+
+### Bug Fixes
+
+- Clarify afternoon battery reserve
+  ([`005e0da`](https://github.com/teh-hippo/ha-home-rules/commit/005e0dab6e73124bfc88e62579d52d4faddc731a))
+
+
 ## v4.10.1 (2026-11-29)
 
 ### Bug Fixes
