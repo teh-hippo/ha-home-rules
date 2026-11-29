@@ -208,6 +208,47 @@ async def test_comfort_prompt_resets_only_after_eligibility_changes(hass, coord_
     assert len(prompts) == 2
 
 
+async def test_comfort_action_waits_for_delayed_climate_state(hass, coord_factory) -> None:
+    from datetime import timedelta
+
+    from pytest_homeassistant.common import async_mock_service
+
+    from custom_components.home_rules.const import (
+        ACTION_COMFORT_COOL,
+        CONF_NOTIFICATION_SERVICE,
+        EVENT_MOBILE_APP_ACTION,
+        ControlMode,
+    )
+
+    async_mock_service(hass, "climate", "set_hvac_mode")
+    calls = async_mock_service(hass, "notify", "mobile_app_test")
+    hass.states.async_set("zone.home", "1")
+    coordinator = await coord_factory(
+        climate="off",
+        generation="0",
+        temperature="26",
+        options={CONF_NOTIFICATION_SERVICE: "notify.mobile_app_test"},
+    )
+    coordinator.only_cool_when_home = True
+    await coordinator.async_set_mode(ControlMode.AUTOMATIC)
+    await coordinator.async_run_evaluation("startup")
+
+    hass.bus.async_fire(EVENT_MOBILE_APP_ACTION, {"action": ACTION_COMFORT_COOL})
+    await hass.async_block_till_done()
+    assert coordinator._aircon_timer_finishes_at is not None
+    assert coordinator._session.last.value == "Timer"
+
+    hass.states.async_set("climate.test", "cool")
+    await hass.async_block_till_done()
+    state = hass.states.get("climate.test")
+    assert state is not None
+    assert coordinator._aircon_run_started_at == state.last_changed
+    assert coordinator._aircon_timer_finishes_at == state.last_changed + timedelta(minutes=60)
+    assert coordinator.data.mode.value == "Timer"
+    assert not coordinator.data.auto_mode
+    assert any(call.data.get("data", {}).get("live_update") is True for call in calls)
+
+
 async def test_live_activity_uses_one_countdown_and_clears_at_off(hass, coord_factory, virtual_climates) -> None:
     from homeassistant.components.climate import HVACMode
     from pytest_homeassistant.common import async_mock_service

@@ -188,6 +188,10 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             if was_running:
                 self._session.failed_to_change = 0
                 self._session.record_stop(dt_util.utcnow().timestamp(), self.parameters.reactivate_delay)
+        elif state_changed and self._session.last is HomeOutput.TIMER and old is not None and old.state in (AirconMode.OFF, STATE_UNKNOWN, STATE_UNAVAILABLE) and new.state not in (AirconMode.OFF, STATE_UNKNOWN, STATE_UNAVAILABLE):
+            self._aircon_run_started_at = new.last_changed
+            self._aircon_timer_finishes_at = new.last_changed + self._aircon_timer_duration()
+            self._auto_mode = False
         elif self._auto_mode and state_changed and new.state not in (AirconMode.OFF, STATE_UNKNOWN, STATE_UNAVAILABLE) and not self._climate_write_in_progress and old is not None and old.state not in (AirconMode.OFF, STATE_UNKNOWN, STATE_UNAVAILABLE):
             started_at = self._aircon_run_started_at or old.last_changed
             self._aircon_run_started_at = started_at
@@ -231,12 +235,11 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             self._climate_write_in_progress = True
             try: await self._call_service("climate", "set_hvac_mode", {"entity_id": self._entity_id(c.CONF_CLIMATE_ENTITY_ID), "hvac_mode": mode.value})
             finally: self._climate_write_in_progress = False
-            climate = self._state(c.CONF_CLIMATE_ENTITY_ID, "climate")
-            self._aircon_run_started_at = climate.last_changed
+            self._aircon_run_started_at = dt_util.utcnow()
             self._ensure_aircon_timer()
             self._auto_mode = False
             self._session.last = HomeOutput.TIMER
-            await self.async_run_evaluation("mobile_action")
+            await self._save_state()
         except (HomeAssistantError, ValueError, ConfigEntryNotReady) as err:
             c.LOGGER.warning("Could not apply comfort prompt action: %s", err)
     async def async_run_evaluation(self, trigger: str = "manual") -> None: self.async_set_updated_data(await self._evaluate_with_error_handling(trigger))
