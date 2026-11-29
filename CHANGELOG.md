@@ -1,6 +1,14 @@
 # CHANGELOG
 
 
+## v4.9.1 (2026-11-29)
+
+### Bug Fixes
+
+- Make temperature controls easy to adjust
+  ([`38c8abd`](https://github.com/teh-hippo/ha-home-rules/commit/38c8abdc667f86ea542a77ccb0725dd5c32b965a))
+
+
 ## v4.9.0 (2026-11-29)
 
 ### Features
