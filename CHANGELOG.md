@@ -1,6 +1,14 @@
 # CHANGELOG
 
 
+## v4.10.3 (2026-11-29)
+
+### Bug Fixes
+
+- Keep live activity countdown stable
+  ([`5bdf593`](https://github.com/teh-hippo/ha-home-rules/commit/5bdf59390b582aa303ea636280cb46c1dd427d6d))
+
+
 ## v4.10.2 (2026-11-29)
 
 ### Bug Fixes
