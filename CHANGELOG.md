@@ -1,6 +1,14 @@
 # CHANGELOG
 
 
+## v4.9.3 (2026-11-29)
+
+### Bug Fixes
+
+- Honour Hippo-only notification routing
+  ([`fbb4486`](https://github.com/teh-hippo/ha-home-rules/commit/fbb4486b5b408589ed168affbf301c2655e52c8a))
+
+
 ## v4.9.2 (2026-11-29)
 
 ### Bug Fixes
