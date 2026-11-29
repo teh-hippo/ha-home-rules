@@ -377,6 +377,59 @@ async def test_live_activity_uses_one_countdown_and_clears_at_off(hass, coord_fa
     assert len(clears) == 1
 
 
+async def test_live_activity_migrates_to_new_comfort_service(hass, coord_factory, virtual_climates) -> None:
+    from datetime import timedelta
+
+    from homeassistant.util import dt as dt_util
+    from pytest_homeassistant.common import async_mock_service
+
+    from custom_components.home_rules.const import (
+        CONF_COMFORT_NOTIFICATION_SERVICE,
+        CONF_NOTIFICATION_SERVICE,
+        NOTIFICATION_TAG_TIMER,
+    )
+    from custom_components.home_rules.coordinator import HomeRulesCoordinator
+
+    debug = async_mock_service(hass, "notify", "mobile_app_debug")
+    family = async_mock_service(hass, "notify", "family")
+    (climate,) = await virtual_climates()
+    coordinator = await coord_factory(
+        climate_entity=climate.entity_id,
+        options={
+            CONF_NOTIFICATION_SERVICE: "notify.mobile_app_debug",
+            CONF_COMFORT_NOTIFICATION_SERVICE: "notify.family",
+        },
+    )
+    coordinator._aircon_run_started_at = dt_util.utcnow()
+    coordinator._aircon_timer_finishes_at = dt_util.utcnow() + timedelta(minutes=60)
+    coordinator._live_activity_active = True
+    coordinator._live_activity_mode = "cool"
+    await coordinator._save_state()
+    await coordinator.async_shutdown()
+
+    restored = HomeRulesCoordinator(hass, coordinator.config_entry)
+    try:
+        await restored.async_initialize()
+        hass.states.async_set(climate.entity_id, "cool")
+        await restored.async_run_evaluation("restart")
+        debug_clears = [
+            call
+            for call in debug
+            if call.data.get("message") == "clear_notification"
+            and call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_TIMER
+        ]
+        family_updates = [
+            call
+            for call in family
+            if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_TIMER
+            and call.data.get("data", {}).get("live_update") is True
+        ]
+        assert len(debug_clears) == 1
+        assert len(family_updates) == 1
+    finally:
+        await restored.async_shutdown()
+
+
 @pytest.mark.parametrize("notify", [False, True])
 @pytest.mark.parametrize("stop", [False, True])
 async def test_automatic_target_alert_is_optional_information_only(

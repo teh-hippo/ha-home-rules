@@ -149,6 +149,9 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         self._live_activity_active = bool(stored.get("live_activity_active", False))
         self._live_activity_mode = stored.get("live_activity_mode")
         self._live_activity_service = stored.get("live_activity_service")
+        legacy_notify = str(self.config_entry.options.get(c.CONF_NOTIFICATION_SERVICE, "")).strip()
+        if self._comfort_prompt_sent and self._comfort_prompt_service is None: self._comfort_prompt_service = legacy_notify
+        if self._live_activity_active and self._live_activity_service is None: self._live_activity_service = legacy_notify
         last_target = self._recent[0].get("target_temperature") if self._recent and self._auto_mode else None
         self._automatic_setpoint = self._valid_setpoint(stored.get("automatic_setpoint", last_target))
         self._adjusted_setpoint = self._valid_setpoint(stored.get("adjusted_setpoint"))
@@ -373,7 +376,10 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
                 self._live_activity_active = False; self._live_activity_mode = None
             return
         mode = home.aircon_mode.value
-        if self._live_activity_active and self._live_activity_mode == mode: return
+        service = self.comfort_notification_service
+        if self._live_activity_active and self._live_activity_mode == mode and self._live_activity_service == service: return
+        if self._live_activity_active and self._live_activity_service != service:
+            await self._clear_notification(c.NOTIFICATION_TAG_TIMER, service=self._live_activity_service)
         remaining = max(1, int((timer - dt_util.utcnow()).total_seconds()))
         data = {
             "title": "Aircon timer",
@@ -389,8 +395,8 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
                 "silent": self._live_activity_active,
             },
         }
-        if await self._send_notification(data, self.comfort_notification_service):
-            self._live_activity_active = True; self._live_activity_mode = mode; self._live_activity_service = self.comfort_notification_service
+        if await self._send_notification(data, service):
+            self._live_activity_active = True; self._live_activity_mode = mode; self._live_activity_service = service
 
     async def _maybe_prompt_for_comfort(self, home: HomeInput, adjustment: HomeOutput, prompt_service: str | None = None) -> None:
         if prompt_service is None and self._arrival_tasks: return
