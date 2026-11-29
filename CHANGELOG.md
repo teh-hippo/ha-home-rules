@@ -1,6 +1,14 @@
 # CHANGELOG
 
 
+## v4.7.1 (2026-11-29)
+
+### Bug Fixes
+
+- Migrate active aircon live activity recipient
+  ([`c769ed6`](https://github.com/teh-hippo/ha-home-rules/commit/c769ed646b15270d39524844a992acc13c18d4fd))
+
+
 ## v4.7.0 (2026-11-29)
 
 ### Features
