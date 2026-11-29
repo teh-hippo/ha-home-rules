@@ -62,7 +62,7 @@ def _validate_entities(
 
 
 class HomeRulesConfigFlow(ConfigFlow, domain=c.DOMAIN):
-    VERSION = 3
+    VERSION = 4
 
     def __init__(self) -> None: self._data: dict[str, Any] = {}
     @staticmethod
