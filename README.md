@@ -65,6 +65,8 @@ Two independent device switches control what happens when the house reaches Idea
 - **Automatic Target Notifications** (`switch.home_rules_automatic_target_notifications`): enables information-only target-reached alerts for automatic runs, regardless of time.
   Manual Cool/Dry runs send a separate information-only alert after the temperature crosses Comfort Temperature, without shortening the timer.
   Manual runs also appear as a Home Assistant companion Live Activity or Live Update on the separate comfort notification service when supported.
+  The running activity includes an **Extend 15 min** action that adds time to the current deadline without restarting or interrupting the aircon.
+  When the timer turns the aircon off, the activity shows completion for five minutes and then clears; extension is unavailable after completion.
 
 Automatic target notifications default on and target stopping defaults off.
 Both require the temperature input to be available; notifications require a configured notification service.

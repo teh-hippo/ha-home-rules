@@ -79,7 +79,9 @@ async def test_manual_timer_expires_after_mode_change_and_can_start_again(
         )
         await hass.async_block_till_done()
         deadline = coordinator.data.timer_finishes_at
-        assert deadline == started + timedelta(minutes=2)
+        assert deadline is not None
+        assert deadline >= started + timedelta(minutes=2)
+        assert deadline < started + timedelta(minutes=5)
         freezer.tick(timedelta(minutes=1))
         await hass.services.async_call(
             "climate",
@@ -89,7 +91,8 @@ async def test_manual_timer_expires_after_mode_change_and_can_start_again(
         )
         await hass.async_block_till_done()
         assert coordinator.data.timer_finishes_at == deadline
-        freezer.tick(timedelta(minutes=1))
+        remaining = max(0.0, (deadline - dt_util.utcnow()).total_seconds())
+        freezer.tick(timedelta(seconds=remaining))
         await coordinator.async_run_evaluation("poll")
         await hass.async_block_till_done()
         assert coordinator.last_evaluation["reason"] == R_TIMER_EXPIRED

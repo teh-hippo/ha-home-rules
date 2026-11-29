@@ -430,6 +430,128 @@ async def test_live_activity_migrates_to_new_comfort_service(hass, coord_factory
         await restored.async_shutdown()
 
 
+async def test_timer_extension_adds_fifteen_minutes_without_restarting(hass, coord_factory, virtual_climates) -> None:
+    from datetime import timedelta
+
+    from homeassistant.components.climate import HVACMode
+    from pytest_homeassistant.common import async_mock_service
+
+    from custom_components.home_rules.const import (
+        ACTION_TIMER_EXTEND,
+        CONF_COMFORT_NOTIFICATION_SERVICE,
+        EVENT_MOBILE_APP_ACTION,
+        NOTIFICATION_TAG_TIMER,
+    )
+
+    calls = async_mock_service(hass, "notify", "family")
+    (climate,) = await virtual_climates()
+    coordinator = await coord_factory(
+        climate_entity=climate.entity_id,
+        options={CONF_COMFORT_NOTIFICATION_SERVICE: "notify.family"},
+    )
+    hass.states.async_set(climate.entity_id, "cool")
+    await coordinator.async_run_evaluation("startup")
+    deadline = coordinator._aircon_timer_finishes_at
+    assert deadline is not None
+
+    hass.bus.async_fire(EVENT_MOBILE_APP_ACTION, {"action": ACTION_TIMER_EXTEND})
+    await hass.async_block_till_done()
+
+    assert coordinator._aircon_timer_finishes_at == deadline + timedelta(minutes=15)
+    assert hass.states.get(climate.entity_id).state == HVACMode.COOL
+    extension_updates = [
+        call
+        for call in calls
+        if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_TIMER
+        and call.data.get("data", {}).get("live_update") is True
+    ]
+    assert extension_updates[-1].data["data"]["actions"][0]["action"] == ACTION_TIMER_EXTEND
+
+
+async def test_timer_deadline_aligns_to_regular_evaluation_cycle(coord_factory, freezer) -> None:
+    from datetime import timedelta
+
+    from homeassistant.util import dt as dt_util
+
+    from custom_components.home_rules.const import CONF_AIRCON_TIMER_DURATION, ControlMode
+    from custom_components.home_rules.rules import HomeOutput
+
+    coordinator = await coord_factory(climate="off", generation="0", options={CONF_AIRCON_TIMER_DURATION: 60})
+    await coordinator.async_set_mode(ControlMode.AUTOMATIC)
+    await coordinator.async_run_evaluation("poll")
+    poll_at = dt_util.parse_datetime(coordinator.last_evaluation["time"])
+    assert poll_at is not None
+    freezer.tick(timedelta(seconds=37))
+    hass_state = coordinator.hass.states.get("climate.test")
+    assert hass_state is not None
+
+    coordinator.hass.states.async_set("climate.test", "cool")
+    await coordinator.hass.async_block_till_done()
+    assert coordinator.data.adjustment is HomeOutput.TIMER
+    assert coordinator._aircon_timer_finishes_at == poll_at + timedelta(minutes=63)
+
+
+async def test_timer_completion_stays_for_five_minutes_before_clear(
+    hass, coord_factory, freezer, virtual_climates
+) -> None:
+    from datetime import timedelta
+
+    from homeassistant.components.climate import HVACMode
+    from pytest_homeassistant.common import async_mock_service
+
+    from custom_components.home_rules.const import (
+        CONF_AIRCON_TIMER_DURATION,
+        CONF_COMFORT_NOTIFICATION_SERVICE,
+        NOTIFICATION_TAG_TIMER,
+        ControlMode,
+    )
+
+    calls = async_mock_service(hass, "notify", "family")
+    (climate,) = await virtual_climates()
+    coordinator = await coord_factory(
+        climate_entity=climate.entity_id,
+        generation="0",
+        options={
+            CONF_AIRCON_TIMER_DURATION: 1,
+            CONF_COMFORT_NOTIFICATION_SERVICE: "notify.family",
+        },
+    )
+    await coordinator.async_set_mode(ControlMode.AUTOMATIC)
+    await coordinator.async_run_evaluation("startup")
+    await hass.services.async_call(
+        "climate", "set_hvac_mode", {"entity_id": climate.entity_id, "hvac_mode": HVACMode.COOL}, blocking=True
+    )
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(minutes=1))
+    await coordinator.async_run_evaluation("poll")
+    await hass.async_block_till_done()
+
+    completed = [
+        call
+        for call in calls
+        if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_TIMER
+        and call.data.get("message") == "Timer complete · Aircon off"
+    ]
+    assert len(completed) == 1
+    assert "actions" not in completed[0].data["data"]
+    assert hass.states.get(climate.entity_id).state == HVACMode.OFF
+
+    freezer.tick(timedelta(minutes=5))
+    cleanup = coordinator._live_activity_cleanup_task
+    assert cleanup is not None
+    cleanup.cancel()
+    await asyncio.gather(cleanup, return_exceptions=True)
+    await coordinator._clear_completed_live_activity(0)
+    clears = [
+        call
+        for call in calls
+        if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_TIMER
+        and call.data.get("message") == "clear_notification"
+    ]
+    assert len(clears) == 1
+    assert coordinator._live_activity_completed_at is None
+
+
 @pytest.mark.parametrize("notify", [False, True])
 @pytest.mark.parametrize("stop", [False, True])
 async def test_automatic_target_alert_is_optional_information_only(
