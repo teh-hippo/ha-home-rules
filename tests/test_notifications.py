@@ -494,12 +494,13 @@ async def test_full_status_enriches_only_selected_recipient(hass, coord_factory,
     compact = [call for call in family if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_TIMER]
     full = [call for call in hippo if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_TIMER]
     assert len(compact) == 1
-    assert compact[0].data["title"] == "Aircon"
+    assert compact[0].data["title"] == "Cooling"
     assert len(full) == 1
-    assert full[0].data["title"] == "Aircon"
-    assert full[0].data["message"] == "Cool · Room 26°C · Battery 83%"
+    assert full[0].data["title"] == "Cooling"
+    assert full[0].data["message"].startswith("Timer off by ")
+    assert full[0].data["data"]["critical_text"] == "26°C · 🔋︎83%"
     assert full[0].data["data"]["chronometer"] is True
-    assert full[0].data["data"]["notification_icon_color"] == "#03A9F4"
+    assert full[0].data["data"]["notification_icon_color"] == "#F9A825"
 
     await coordinator.async_run_evaluation("poll")
     assert len([call for call in hippo if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_TIMER]) == 2
@@ -522,12 +523,15 @@ async def test_full_status_activity_tracks_automatic_run(hass, coord_factory, vi
         options={CONF_FULL_STATUS_NOTIFICATION_SERVICES: ["notify.mobile_app_hippo16s"]},
     )
     await coordinator.async_set_mode(ControlMode.AUTOMATIC)
+    coordinator.stop_at_comfort_temperature = True
     await coordinator.async_run_evaluation("startup")
     assert coordinator.data.adjustment is HomeOutput.COOL
 
     full = [call for call in hippo if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_TIMER]
     assert len(full) == 1
-    assert full[0].data["title"] == "Aircon"
+    assert full[0].data["title"] == "Cooling"
+    assert full[0].data["message"] == "Off: 22° / solar loss"
+    assert full[0].data["data"]["critical_text"] == "25°C · unknown"
     assert "chronometer" not in full[0].data["data"]
 
     await hass.services.async_call("climate", "turn_off", {"entity_id": climate.entity_id}, blocking=True)
@@ -535,12 +539,11 @@ async def test_full_status_activity_tracks_automatic_run(hass, coord_factory, vi
     completion = [
         call
         for call in hippo
-        if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_TIMER
-        and str(call.data.get("message", "")).startswith("Aircon off")
+        if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_TIMER and call.data.get("title") == "Aircon off"
     ]
     assert len(completion) == 1
     assert "actions" not in completion[0].data["data"]
-    assert completion[0].data["message"] == "Aircon off · Warm 25°C · Battery unknown"
+    assert completion[0].data["message"] == "Warm 25°C · Battery unknown"
     assert "progress" not in completion[0].data["data"]
     assert completion[0].data["data"]["notification_icon_color"] == "#607D8B"
 
@@ -582,6 +585,30 @@ async def test_full_status_activity_omits_normal_solar_shade(hass, coord_factory
 
     full = [call for call in hippo if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_TIMER]
     assert full == []
+
+
+async def test_live_activity_uses_low_battery_glyph(hass, coord_factory, virtual_climates) -> None:
+    from pytest_homeassistant.common import async_mock_service
+
+    from custom_components.home_rules.const import (
+        CONF_FULL_STATUS_NOTIFICATION_SERVICES,
+        NOTIFICATION_TAG_TIMER,
+        ControlMode,
+    )
+
+    hippo = async_mock_service(hass, "notify", "mobile_app_hippo16s")
+    (climate,) = await virtual_climates()
+    hass.states.async_set("sensor.battery_soc", "42", {"unit_of_measurement": "%"})
+    coordinator = await coord_factory(
+        climate_entity=climate.entity_id,
+        options={CONF_FULL_STATUS_NOTIFICATION_SERVICES: ["notify.mobile_app_hippo16s"]},
+        extra_data={"battery_soc_entity_id": "sensor.battery_soc"},
+    )
+    await coordinator.async_set_mode(ControlMode.AUTOMATIC)
+    await coordinator.async_run_evaluation("startup")
+
+    running = [call for call in hippo if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_TIMER]
+    assert running[-1].data["data"]["critical_text"] == "25°C · 🪫42%"
 
 
 async def test_live_activity_migrates_to_new_comfort_service(hass, coord_factory, virtual_climates) -> None:
@@ -736,8 +763,7 @@ async def test_timer_completion_stays_for_five_minutes_before_clear(
     completed = [
         call
         for call in calls
-        if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_TIMER
-        and str(call.data.get("message", "")).startswith("Aircon off")
+        if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_TIMER and call.data.get("title") == "Aircon off"
     ]
     assert len(completed) == 1
     assert "actions" not in completed[0].data["data"]
@@ -759,7 +785,7 @@ async def test_timer_completion_stays_for_five_minutes_before_clear(
         if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_TIMER
         and call.data.get("message") == "clear_notification"
     ]
-    assert len(clears) == 1
+    assert len(clears) == 2
     assert coordinator._notifications.live_activity_completed_at is None
 
 

@@ -24,9 +24,13 @@ class NotificationController:
         self.comfort_prompt_service: str | None = None
         self.live_activity_active = False
         self.live_activity_mode: str | None = None
+        self.live_activity_title: str | None = None
+        self.live_activity_timer: int | None = None
+        self.live_activity_metrics: str | None = None
         self.live_activity_service: str | None = None
         self.live_activity_completed_at: datetime | None = None
         self.full_status_active = False
+        self.full_status_title: str | None = None
         self.full_status_completed_at: datetime | None = None
         self.aircon_timer_completion_pending = False
         self.live_activity_cleanup_task: asyncio.Task[None] | None = None
@@ -39,10 +43,14 @@ class NotificationController:
         self.comfort_prompt_service = stored.get("comfort_prompt_service")
         self.live_activity_active = bool(stored.get("live_activity_active", False))
         self.live_activity_mode = stored.get("live_activity_mode")
+        self.live_activity_title = stored.get("live_activity_title")
+        self.live_activity_timer = stored.get("live_activity_timer")
+        self.live_activity_metrics = stored.get("live_activity_metrics")
         self.live_activity_service = stored.get("live_activity_service")
         self.aircon_timer_completion_pending = bool(stored.get("aircon_timer_completion_pending", False))
         self.live_activity_completed_at = self._parse_datetime(stored.get("live_activity_completed_at"))
         self.full_status_active = bool(stored.get("full_status_active", False))
+        self.full_status_title = stored.get("full_status_title")
         self.full_status_completed_at = self._parse_datetime(stored.get("full_status_completed_at"))
         self.target_notified = bool(stored.get("target_notified", stored.get("timer_target_notified", False)))
         self.manual_target_armed = bool(stored.get("manual_target_armed", False))
@@ -60,9 +68,13 @@ class NotificationController:
             "comfort_prompt_service": self.comfort_prompt_service,
             "live_activity_active": self.live_activity_active,
             "live_activity_mode": self.live_activity_mode,
+            "live_activity_title": self.live_activity_title,
+            "live_activity_timer": self.live_activity_timer,
+            "live_activity_metrics": self.live_activity_metrics,
             "live_activity_service": self.live_activity_service,
             "live_activity_completed_at": self.live_activity_completed_at and self.live_activity_completed_at.isoformat(),
             "full_status_active": self.full_status_active,
+            "full_status_title": self.full_status_title,
             "full_status_completed_at": self.full_status_completed_at and self.full_status_completed_at.isoformat(),
             "aircon_timer_completion_pending": self.aircon_timer_completion_pending,
             "target_notified": self.target_notified,
@@ -112,18 +124,12 @@ class NotificationController:
                 self.aircon_timer_completion_pending = False
                 self.live_activity_completed_at = dt_util.utcnow()
                 self.live_activity_mode = "complete"
-                if await self.send({
-                    "title": "Aircon",
-                    "message": f"Aircon off · {self.comfort_status(home)} · Battery {self.battery_status(home)}",
-                    "data": {
-                        "tag": c.NOTIFICATION_TAG_TIMER,
-                        "live_update": True,
-                        "notification_icon": "mdi:power-off",
-                        "notification_icon_color": "#607D8B",
-                        "silent": True,
-                    },
-                }, service):
+                completion = self.stopped_activity(home)
+                if self.live_activity_title is not None and self.live_activity_title != completion["title"]:
+                    await self.clear(c.NOTIFICATION_TAG_TIMER, service=service)
+                if await self.send(completion, service):
                     self.live_activity_active = True
+                    self.live_activity_title = str(completion["title"])
                 self.schedule_cleanup()
                 await self.sync_full_status_activity(home, None)
                 return
@@ -133,7 +139,7 @@ class NotificationController:
                     self.schedule_cleanup()
                     return
             if self.live_activity_active and await self.clear(c.NOTIFICATION_TAG_TIMER, service=service):
-                self.live_activity_active = False; self.live_activity_mode = None
+                self.live_activity_active = False; self.live_activity_mode = None; self.live_activity_title = None; self.live_activity_timer = None; self.live_activity_metrics = None
             self.live_activity_completed_at = None
             await self.sync_full_status_activity(home, None)
             return
@@ -144,29 +150,21 @@ class NotificationController:
                 self.live_activity_cleanup_task = None
         mode = home.aircon_mode.value
         service = self.comfort_service
-        if self.live_activity_active and self.live_activity_mode == mode and self.live_activity_service == service:
+        timer_timestamp = int(timer.timestamp())
+        metrics = self.metrics_text(home)
+        if self.live_activity_active and self.live_activity_mode == mode and self.live_activity_timer == timer_timestamp and self.live_activity_metrics == metrics and self.live_activity_service == service:
             await self.sync_full_status_activity(home, timer)
             return
         if self.live_activity_active and self.live_activity_service != service:
             await self.clear(c.NOTIFICATION_TAG_TIMER, service=self.live_activity_service)
-        color = "#F9A825" if timer is not None else "#03A9F4"
-        data = {
-            "title": "Aircon",
-            "message": f"{mode.title()} running",
-            "data": {
-                "tag": c.NOTIFICATION_TAG_TIMER,
-                "live_update": True,
-                "chronometer": True,
-                "when": int(timer.timestamp()),
-                "when_relative": False,
-                "notification_icon": "mdi:air-conditioner",
-                "notification_icon_color": color,
-                "silent": self.live_activity_active,
-                "actions": [{"action": c.ACTION_TIMER_EXTEND, "title": f"Extend {c.TIMER_EXTENSION_MINUTES} min"}],
-            },
-        }
+        data = self.running_activity(home, timer)
+        title = str(data["title"])
+        if self.live_activity_active and self.live_activity_title != title:
+            await self.clear(c.NOTIFICATION_TAG_TIMER, service=service)
+            self.live_activity_active = False
+        data["data"]["silent"] = self.live_activity_active
         if await self.send(data, service):
-            self.live_activity_active = True; self.live_activity_mode = mode; self.live_activity_service = service
+            self.live_activity_active = True; self.live_activity_mode = mode; self.live_activity_title = title; self.live_activity_timer = timer_timestamp; self.live_activity_metrics = metrics; self.live_activity_service = service
         await self.sync_full_status_activity(home, timer)
 
     async def sync_full_status_activity(self, home: HomeInput, timer: datetime | None) -> None:
@@ -182,44 +180,24 @@ class NotificationController:
             was_active = self.full_status_active
             self.full_status_completed_at = None
             self.full_status_active = True
-            mode = home.aircon_mode.value.title()
-            title = "Home Comfort" if shade_active else "Aircon"
             shade_status = f" · {shade_recommendation}" if shade_recommendation else ""
-            aircon_status = f"{mode} · " if aircon_running else "Aircon off · "
-            details: dict[str, Any] = {
-                "title": title,
-                "message": f"{aircon_status}Room {self.temperature_status(home)} · Battery {self.battery_status(home)}{shade_status}",
-                "data": {
-                    "tag": c.NOTIFICATION_TAG_TIMER,
-                    "live_update": True,
-                    "notification_icon": "mdi:home-thermometer" if shade_active else "mdi:air-conditioner",
-                    "notification_icon_color": "#F9A825" if shade_active else {"cool": "#03A9F4", "dry": "#26A69A"}.get(home.aircon_mode.value, "#F9A825"),
-                    "silent": was_active,
-                },
-            }
-            if timer is not None:
-                details["data"] |= {
-                    "chronometer": True,
-                    "when": int(timer.timestamp()),
-                    "when_relative": False,
-                    "actions": [{"action": c.ACTION_TIMER_EXTEND, "title": f"Extend {c.TIMER_EXTENSION_MINUTES} min"}],
-                }
+            details = self.running_activity(home, timer, shade_status=shade_status, shade_active=shade_active)
+            title = str(details["title"])
+            if was_active and self.full_status_title != title:
+                for service in services: await self.clear(c.NOTIFICATION_TAG_TIMER, service=service)
+                was_active = False
+            self.full_status_title = title
+            details["data"]["silent"] = was_active
             for service in services: await self.send(details, service)
             return
         if not self.full_status_active and self.full_status_completed_at is None: return
         if self.full_status_completed_at is None:
             self.full_status_completed_at = dt_util.utcnow()
-            completion = {
-                "title": "Aircon",
-                "message": f"Aircon off · {self.comfort_status(home)} · Battery {self.battery_status(home)}",
-                "data": {
-                    "tag": c.NOTIFICATION_TAG_TIMER,
-                    "live_update": True,
-                    "notification_icon": "mdi:power-off",
-                    "notification_icon_color": "#607D8B",
-                    "silent": True,
-                },
-            }
+            completion = self.stopped_activity(home)
+            title = str(completion["title"])
+            if self.full_status_active and self.full_status_title != title:
+                for service in services: await self.clear(c.NOTIFICATION_TAG_TIMER, service=service)
+            self.full_status_title = title
             for service in services: await self.send(completion, service)
             self.schedule_cleanup()
             return
@@ -241,10 +219,10 @@ class NotificationController:
         if self.live_activity_completed_at is not None and self.live_activity_completed_at + timedelta(minutes=c.TIMER_COMPLETION_MINUTES) <= now:
             service = self.live_activity_service or self.comfort_service
             if await self.clear(c.NOTIFICATION_TAG_TIMER, service=service):
-                self.live_activity_active = False; self.live_activity_mode = None; self.live_activity_completed_at = None; changed = True
+                self.live_activity_active = False; self.live_activity_mode = None; self.live_activity_title = None; self.live_activity_timer = None; self.live_activity_metrics = None; self.live_activity_completed_at = None; changed = True
         if self.full_status_completed_at is not None and self.full_status_completed_at + timedelta(minutes=c.TIMER_COMPLETION_MINUTES) <= now:
             for service in self.full_status_services: await self.clear(c.NOTIFICATION_TAG_TIMER, service=service)
-            self.full_status_active = False; self.full_status_completed_at = None; changed = True
+            self.full_status_active = False; self.full_status_title = None; self.full_status_completed_at = None; changed = True
         if changed: await self.coordinator._save_state()
         if self.live_activity_completed_at is not None or self.full_status_completed_at is not None: self.schedule_cleanup()
 
@@ -294,6 +272,85 @@ class NotificationController:
     @staticmethod
     def battery_status(home: HomeInput) -> str:
         return f"{home.battery_soc:g}%" if home.battery_soc is not None else "unknown"
+
+    @staticmethod
+    def battery_glyph(home: HomeInput) -> str:
+        if home.battery_soc is None: return ""
+        return "🪫" if home.battery_soc < 50 else "🔋︎"
+
+    def metrics_text(self, home: HomeInput) -> str:
+        temperature = self.temperature_status(home)
+        battery = self.battery_status(home)
+        glyph = self.battery_glyph(home)
+        return f"{temperature} · {glyph}{battery}" if glyph else f"{temperature} · {battery}"
+
+    def running_activity(
+        self,
+        home: HomeInput,
+        timer: datetime | None,
+        *,
+        shade_status: str = "",
+        shade_active: bool = False,
+    ) -> dict[str, Any]:
+        if shade_active and home.aircon_mode in (AirconMode.OFF, AirconMode.UNKNOWN):
+            return {
+                "title": "Home Comfort",
+                "message": shade_status.removeprefix(" · "),
+                "data": {
+                    "tag": c.NOTIFICATION_TAG_TIMER,
+                    "live_update": True,
+                    "critical_text": self.metrics_text(home),
+                    "notification_icon": "mdi:home-thermometer",
+                    "notification_icon_color": "#F9A825",
+                    "silent": False,
+                    "relevance_score": 0.9,
+                },
+            }
+        mode = "Drying" if home.aircon_mode is AirconMode.DRY else "Cooling"
+        target = home.automatic_target_temperature
+        if target is None: target = self.coordinator.parameters.temperature_cool
+        if timer is not None:
+            message = f"Timer off by {timer:%H:%M}{shade_status}"
+            data: dict[str, Any] = {
+                "chronometer": True,
+                "when": int(timer.timestamp()),
+                "when_relative": False,
+                "actions": [{"action": c.ACTION_TIMER_EXTEND, "title": f"Extend {c.TIMER_EXTENSION_MINUTES} min"}],
+            }
+            icon_color = "#F9A825"
+        else:
+            stop = f"Off: {target:g}°" if self.coordinator.stop_at_comfort_temperature else "Until"
+            solar = " / solar loss" if self.coordinator.power_policy is c.PowerPolicy.SOLAR_ONLY else " / energy policy"
+            message = f"{stop}{solar}{shade_status}"
+            data = {}
+            icon_color = {"cool": "#03A9F4", "dry": "#26A69A"}.get(home.aircon_mode.value, "#03A9F4")
+        data |= {
+            "tag": c.NOTIFICATION_TAG_TIMER,
+            "live_update": True,
+            "critical_text": self.metrics_text(home),
+            "notification_icon": "mdi:home-thermometer" if shade_active else "mdi:air-conditioner",
+            "notification_icon_color": "#F9A825" if shade_active else icon_color,
+            "relevance_score": 0.9 if timer is not None else 0.8,
+        }
+        return {
+            "title": "Home Comfort" if shade_active else mode,
+            "message": message,
+            "data": data,
+        }
+
+    def stopped_activity(self, home: HomeInput) -> dict[str, Any]:
+        return {
+            "title": "Aircon off",
+            "message": f"{self.comfort_status(home)} · Battery {self.battery_status(home)}",
+            "data": {
+                "tag": c.NOTIFICATION_TAG_TIMER,
+                "live_update": True,
+                "critical_text": self.metrics_text(home),
+                "notification_icon": "mdi:power-off",
+                "notification_icon_color": "#607D8B",
+                "silent": True,
+            },
+        }
 
     async def maybe_prompt_for_comfort(self, home: HomeInput, adjustment: HomeOutput, prompt_service: str | None = None) -> None:
         eligible = (
