@@ -1,6 +1,14 @@
 # CHANGELOG
 
 
+## v4.12.6 (2026-11-30)
+
+### Bug Fixes
+
+- Clear resolved shade live activities
+  ([`222b168`](https://github.com/teh-hippo/ha-home-rules/commit/222b168183d4a4026bd445ac4db795dca848c4bd))
+
+
 ## v4.12.5 (2026-11-30)
 
 ### Bug Fixes
