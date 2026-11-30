@@ -1,6 +1,14 @@
 # CHANGELOG
 
 
+## v4.12.3 (2026-11-30)
+
+### Bug Fixes
+
+- Decompose home rules controllers
+  ([`fc75ba0`](https://github.com/teh-hippo/ha-home-rules/commit/fc75ba0a89f6ff2c373ba47ae9f0cce683d2d402))
+
+
 ## v4.12.2 (2026-11-30)
 
 ### Bug Fixes
