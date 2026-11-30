@@ -172,9 +172,8 @@ class NotificationController:
         if not services: return
         aircon_running = home.aircon_mode not in (AirconMode.OFF, AirconMode.UNKNOWN)
         shade_recommendation = self.coordinator._shade.recommendation()
-        shade_active = self.coordinator.automatic_sun_shading and self.coordinator._shade.last_result.phase in (
-            ShadePhase.MANUAL,
-            ShadePhase.DEFERRED,
+        shade_active = bool(shade_recommendation) and self.coordinator.automatic_sun_shading and self.coordinator._shade.last_result.phase in (
+            ShadePhase.MANUAL, ShadePhase.DEFERRED
         )
         if aircon_running or shade_active:
             was_active = self.full_status_active
@@ -189,6 +188,12 @@ class NotificationController:
             self.full_status_title = title
             details["data"]["silent"] = was_active
             for service in services: await self.send(details, service)
+            return
+        if self.full_status_active and self.full_status_title == "Home Comfort":
+            cleared = True
+            for service in services:
+                cleared = await self.clear(c.NOTIFICATION_TAG_TIMER, service=service) and cleared
+            if cleared: self.full_status_active = False; self.full_status_title = None
             return
         if not self.full_status_active and self.full_status_completed_at is None: return
         if self.full_status_completed_at is None:

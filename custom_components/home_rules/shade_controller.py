@@ -316,6 +316,15 @@ class ShadeController:
         if self.last_result.phase not in (ShadePhase.MANUAL, ShadePhase.DEFERRED):
             return None
         result = self.recommended_result
+        desired = (
+            (self.morning_cover_entity_id, result.morning_position),
+            (self.afternoon_cover_entity_id, result.afternoon_position),
+        )
+        if all(
+            target is None or (current := self.cover_position(entity_id)) is not None and abs(current - target) < 1
+            for entity_id, target in desired
+        ):
+            return None
         action = {
             ShadePhase.NIGHT: "Close both curtains",
             ShadePhase.OPEN: "Open both curtains",

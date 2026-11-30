@@ -78,6 +78,39 @@ async def test_active_room_defers_shade_action(hass, coord_factory) -> None:
     assert coordinator.shade_phase.value == "deferred"
 
 
+async def test_deferred_shade_live_activity_clears_when_covers_match(hass, coord_factory) -> None:
+    from pytest_homeassistant.common import async_mock_service
+
+    from custom_components.home_rules.const import CONF_FULL_STATUS_NOTIFICATION_SERVICES
+
+    coordinator = await _automatic_shade(
+        hass,
+        coord_factory,
+        **{CONF_FULL_STATUS_NOTIFICATION_SERVICES: "notify.hippo"},
+    )
+    notifications = async_mock_service(hass, "notify", "hippo")
+    async_mock_service(hass, "cover", "set_cover_position")
+    hass.states.async_set(
+        "sun.sun",
+        "below_horizon",
+        {"azimuth": 120, "elevation": -20, "rising": True},
+    )
+    hass.states.async_set("media_player.sun_room", "playing")
+
+    await coordinator.async_run_shade_evaluation("test")
+    assert any("Recommend: Close both curtains" in call.data["message"] for call in notifications)
+
+    notifications.clear()
+    hass.states.async_set("cover.verandah", "closed", {"current_position": 0})
+    hass.states.async_set("cover.backyard", "closed", {"current_position": 0})
+    await coordinator.async_run_shade_evaluation("test")
+
+    assert coordinator._shade.recommendation() is None
+    assert [call.data for call in notifications] == [
+        {"message": "clear_notification", "data": {"tag": "home_rules_aircon_timer"}}
+    ]
+
+
 async def test_civil_dawn_keeps_open_curtains_before_sunrise(hass, coord_factory, freezer) -> None:
     from pytest_homeassistant.common import async_mock_service
 
