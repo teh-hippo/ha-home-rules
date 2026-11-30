@@ -1,6 +1,14 @@
 # CHANGELOG
 
 
+## v4.12.4 (2026-11-30)
+
+### Bug Fixes
+
+- Improve aircon live activity details
+  ([`f83f5b3`](https://github.com/teh-hippo/ha-home-rules/commit/f83f5b36b6ae16e97ed5cd66e479f9bd0f84ee41))
+
+
 ## v4.12.3 (2026-11-30)
 
 ### Bug Fixes
