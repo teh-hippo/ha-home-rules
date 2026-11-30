@@ -1,6 +1,14 @@
 # CHANGELOG
 
 
+## v4.12.7 (2026-11-30)
+
+### Bug Fixes
+
+- Respect manual curtain choices during TV use
+  ([`8382b07`](https://github.com/teh-hippo/ha-home-rules/commit/8382b07f08d65a82c706fcccef97bd9ca628c77c))
+
+
 ## v4.12.6 (2026-11-30)
 
 ### Bug Fixes
