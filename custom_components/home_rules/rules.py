@@ -77,6 +77,18 @@ class HomeOutput(StrEnum):
     RESET = "Reset"
 
 
+class ShadePhase(StrEnum):
+    DISABLED = "disabled"
+    UNAVAILABLE = "unavailable"
+    OPEN = "open"
+    MORNING = "morning"
+    AFTERNOON_OVERLAP = "afternoon_overlap"
+    AFTERNOON = "afternoon"
+    NIGHT = "night"
+    DEFERRED = "deferred"
+    MANUAL = "manual"
+
+
 OUT = HomeOutput
 
 
@@ -164,6 +176,31 @@ class AdjustResult(NamedTuple):
     reason: str
 
 
+@dataclass(frozen=True)
+class ShadeInput:
+    enabled: bool
+    sun_above_horizon: bool | None
+    sun_rising: bool | None
+    sun_azimuth: float | None
+    sun_elevation: float | None
+    morning_azimuth: float
+    afternoon_azimuth: float
+    minimum_morning_elevation: float
+    now: float
+    overlap_minutes: float
+    afternoon_overlap_started_at: float | None = None
+    room_in_use: bool = False
+    manual_override_phase: str | None = None
+
+
+@dataclass(frozen=True)
+class ShadeResult:
+    phase: ShadePhase
+    reason: str
+    morning_position: int | None
+    afternoon_position: int | None
+
+
 class TargetResult(NamedTuple):
     """Result from _evaluate_target_mode.
 
@@ -209,6 +246,57 @@ def _evaluate_target_mode(config: RuleParameters, home: HomeInput) -> TargetResu
         return TargetResult(HomeOutput.DRY, R_SOLAR_DRY, True)
 
     return TargetResult(None, R_INSUFFICIENT_SOLAR, False)
+
+
+def shade(params: ShadeInput) -> ShadeResult:
+    """Choose the desired curtain state without changing any devices."""
+    if not params.enabled:
+        return ShadeResult(ShadePhase.DISABLED, "Automatic shading disabled", None, None)
+    if (
+        params.sun_above_horizon is None
+        or params.sun_rising is None
+        or params.sun_azimuth is None
+        or params.sun_elevation is None
+        or not isfinite(params.sun_azimuth)
+        or not isfinite(params.sun_elevation)
+    ):
+        return ShadeResult(ShadePhase.UNAVAILABLE, "Sun position unavailable", None, None)
+    if not params.sun_above_horizon:
+        return ShadeResult(ShadePhase.NIGHT, "Sun below horizon", 0, 0)
+
+    if params.sun_rising:
+        phase = (
+            ShadePhase.MORNING
+            if params.sun_azimuth <= params.morning_azimuth and params.sun_elevation >= params.minimum_morning_elevation
+            else ShadePhase.OPEN
+        )
+    elif params.sun_azimuth > params.afternoon_azimuth:
+        phase = ShadePhase.MORNING
+    elif (
+        params.afternoon_overlap_started_at is None
+        or params.now - params.afternoon_overlap_started_at < params.overlap_minutes * 60
+    ):
+        phase = ShadePhase.AFTERNOON_OVERLAP
+    else:
+        phase = ShadePhase.AFTERNOON
+
+    positions = {
+        ShadePhase.OPEN: (100, 100, "Sun outside shade arc"),
+        ShadePhase.MORNING: (0, 100, "Morning sun on verandah glazing"),
+        ShadePhase.AFTERNOON_OVERLAP: (0, 0, "Afternoon hand-off overlap"),
+        ShadePhase.AFTERNOON: (100, 0, "Afternoon sun on backyard glazing"),
+    }
+    morning, afternoon, reason = positions[phase]
+    if params.manual_override_phase == phase.value:
+        return ShadeResult(ShadePhase.MANUAL, "Manual curtain choice retained", None, None)
+    if params.room_in_use:
+        return ShadeResult(
+            ShadePhase.DEFERRED,
+            f"{phase.value.replace('_', ' ').title()} shade deferred while room is in use",
+            None,
+            None,
+        )
+    return ShadeResult(phase, reason, morning, afternoon)
 
 
 def current_state(home: HomeInput) -> HomeOutput:

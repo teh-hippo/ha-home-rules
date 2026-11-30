@@ -5,7 +5,7 @@ from __future__ import annotations
 from homeassistant.data_entry_flow import FlowResultType
 
 
-def _valid_options_input() -> dict[str, str | int | float | list[str]]:
+def _valid_options_input() -> dict[str, str | int | float | list[str] | dict[str, str]]:
     from custom_components.home_rules.const import (
         CONF_AIRCON_TIMER_DURATION,
         CONF_CLIMATE_ENTITY_ID,
@@ -144,6 +144,55 @@ async def test_options_flow_accepts_solar_recovery_forecast(hass, mock_entry) ->
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"][CONF_SOLAR_RECOVERY_FORECAST_CONFIG_ENTRY_ID] == "forecast-entry"
+
+
+async def test_options_flow_accepts_solar_shading_section(hass, mock_entry) -> None:
+    from custom_components.home_rules.const import (
+        CONF_SHADE_AFTERNOON_COVER_ENTITY_ID,
+        CONF_SHADE_MORNING_COVER_ENTITY_ID,
+        CONF_SHADE_ROOM_IN_USE_ENTITY_ID,
+        CONF_SHADE_SECTION,
+    )
+
+    hass.states.async_set("cover.verandah", "open")
+    hass.states.async_set("cover.backyard", "open")
+    hass.states.async_set("media_player.sun_room", "off")
+    result = await hass.config_entries.options.async_init(mock_entry.entry_id)
+    user_input = _valid_options_input()
+    user_input[CONF_SHADE_SECTION] = {
+        CONF_SHADE_MORNING_COVER_ENTITY_ID: "cover.verandah",
+        CONF_SHADE_AFTERNOON_COVER_ENTITY_ID: "cover.backyard",
+        CONF_SHADE_ROOM_IN_USE_ENTITY_ID: "media_player.sun_room",
+    }
+
+    result = await hass.config_entries.options.async_configure(result["flow_id"], user_input)
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_SHADE_MORNING_COVER_ENTITY_ID] == "cover.verandah"
+    assert result["data"][CONF_SHADE_AFTERNOON_COVER_ENTITY_ID] == "cover.backyard"
+    assert result["data"][CONF_SHADE_ROOM_IN_USE_ENTITY_ID] == "media_player.sun_room"
+    assert CONF_SHADE_SECTION not in result["data"]
+
+
+async def test_options_flow_preserves_shading_when_section_is_omitted(hass, mock_entry) -> None:
+    from custom_components.home_rules.const import (
+        CONF_SHADE_AFTERNOON_COVER_ENTITY_ID,
+        CONF_SHADE_MORNING_COVER_ENTITY_ID,
+    )
+
+    hass.config_entries.async_update_entry(
+        mock_entry,
+        options={
+            CONF_SHADE_MORNING_COVER_ENTITY_ID: "cover.verandah",
+            CONF_SHADE_AFTERNOON_COVER_ENTITY_ID: "cover.backyard",
+        },
+    )
+    result = await hass.config_entries.options.async_init(mock_entry.entry_id)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], _valid_options_input())
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_SHADE_MORNING_COVER_ENTITY_ID] == "cover.verandah"
+    assert result["data"][CONF_SHADE_AFTERNOON_COVER_ENTITY_ID] == "cover.backyard"
 
 
 async def test_options_flow_validates_entities(hass, mock_entry) -> None:

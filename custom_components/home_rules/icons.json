@@ -18,6 +18,12 @@
       },
       "timer_finishes_at": {
         "default": "mdi:timer-outline"
+      },
+      "shade_phase": {
+        "default": "mdi:weather-sunset"
+      },
+      "shade_decision": {
+        "default": "mdi:curtains"
       }
     },
     "binary_sensor": {
@@ -51,6 +57,9 @@
       },
       "automatic_target_notifications": {
         "default": "mdi:bell-outline"
+      },
+      "automatic_sun_shading": {
+        "default": "mdi:curtains"
       }
     },
     "button": {
@@ -64,6 +73,17 @@
       },
       "temperature_cool": {
         "default": "mdi:thermometer-chevron-down"
+      },
+      "afternoon_shade_overlap": {
+        "default": "mdi:clock-plus-outline"
+      }
+    },
+    "time": {
+      "morning_sun_arc": {
+        "default": "mdi:weather-sunset-up"
+      },
+      "afternoon_sun_arc": {
+        "default": "mdi:weather-sunset-down"
       }
     }
   }

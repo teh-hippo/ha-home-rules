@@ -1,0 +1,3 @@
+apply_shade:
+  name: Apply shade
+  description: Re-evaluate and apply the current Home Rules solar shade state.

@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from contextlib import suppress
 from copy import deepcopy
 from dataclasses import asdict, dataclass, replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from functools import partial
 from math import ceil, isfinite
 from typing import Any
@@ -25,6 +25,7 @@ from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError, Se
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.storage import Store
+from homeassistant.helpers.sun import get_astral_event_date, get_astral_observer
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import PowerConverter, TemperatureConverter
@@ -37,9 +38,13 @@ from .rules import (
     HomeInput,
     HomeOutput,
     RuleParameters,
+    ShadeInput,
+    ShadePhase,
+    ShadeResult,
     adjust,
     apply_adjustment,
     current_state,
+    shade,
 )
 
 _HOME_RECORD_FIELDS = ("generation", "grid_usage", "temperature", "temperature_available", "humidity", "humidity_available", "have_solar", "auto", "aircon_mode", "battery_discharge", "battery_charging", "battery_soc", "someone_home", "solar_forecast_recovery", "grid_available")
@@ -49,7 +54,7 @@ _CLEAR_ISSUES = (c.ISSUE_RUNTIME, c.ISSUE_ENTITY_MISSING, c.ISSUE_INVALID_UNIT, 
 
 @dataclass
 class CoordinatorData:
-    mode: HomeOutput = HomeOutput.OFF; adjustment: HomeOutput = HomeOutput.NO_CHANGE; decision: str = ""; solar_available: bool = False; auto_mode: bool = False; timer_finishes_at: datetime | None = None; last_evaluated: str | None = None; last_changed: str | None = None
+    mode: HomeOutput = HomeOutput.OFF; adjustment: HomeOutput = HomeOutput.NO_CHANGE; decision: str = ""; solar_available: bool = False; auto_mode: bool = False; timer_finishes_at: datetime | None = None; last_evaluated: str | None = None; last_changed: str | None = None; shade_phase: ShadePhase = ShadePhase.DISABLED; shade_decision: str = "Automatic shading disabled"
 
 
 class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
@@ -77,6 +82,19 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         self._live_activity_completed_at: datetime | None = None
         self._full_status_active = False
         self._full_status_completed_at: datetime | None = None
+        self.automatic_sun_shading = False
+        self._shade_morning_azimuth = c.DEFAULT_SHADE_MORNING_AZIMUTH
+        self._shade_minimum_morning_elevation = c.DEFAULT_SHADE_MORNING_ELEVATION
+        self._shade_afternoon_azimuth = c.DEFAULT_SHADE_AFTERNOON_AZIMUTH
+        self._shade_overlap_minutes = c.DEFAULT_SHADE_OVERLAP_MINUTES
+        self._shade_overlap_started_at: float | None = None
+        self._shade_manual_override_phase: str | None = None
+        self._shade_last_result = ShadeResult(ShadePhase.DISABLED, "Automatic shading disabled", None, None)
+        self._shade_recommended_result = self._shade_last_result
+        self._shade_expected_positions: dict[str, tuple[int, float]] = {}
+        self._shade_write_in_progress = False
+        self._shade_arc_time_cache: dict[date, dict[str, time]] = {}
+        self._shade_unsub: CALLBACK_TYPE | None = None
         self._climate_unsub: CALLBACK_TYPE | None = None; self._climate_write_in_progress = False
         self._occupancy_unsub: CALLBACK_TYPE | None = None
         self._mobile_action_unsub: CALLBACK_TYPE | None = None
@@ -96,6 +114,16 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
     def recent_evaluations(self) -> list[dict[str, Any]]: return deepcopy(list(self._recent))
     @property
     def occupancy_entity_id(self) -> str: return str(self.config_entry.options.get(c.CONF_OCCUPANCY_ENTITY_ID, c.HOME_ZONE_ENTITY_ID)).strip() or c.HOME_ZONE_ENTITY_ID
+    @property
+    def shade_morning_cover_entity_id(self) -> str: return str(self.config_entry.options.get(c.CONF_SHADE_MORNING_COVER_ENTITY_ID, "")).strip()
+    @property
+    def shade_afternoon_cover_entity_id(self) -> str: return str(self.config_entry.options.get(c.CONF_SHADE_AFTERNOON_COVER_ENTITY_ID, "")).strip()
+    @property
+    def shade_room_in_use_entity_id(self) -> str: return str(self.config_entry.options.get(c.CONF_SHADE_ROOM_IN_USE_ENTITY_ID, "")).strip()
+    @property
+    def shade_phase(self) -> ShadePhase: return self._shade_last_result.phase
+    @property
+    def shade_overlap_minutes(self) -> float: return self._shade_overlap_minutes
 
     async def async_set_parameter(self, key: str, value: float) -> None:
         if key in (c.CONF_TEMPERATURE_THRESHOLD, c.CONF_TEMPERATURE_COOL):
@@ -126,6 +154,14 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         self.only_cool_when_home = bool(controls.get(c.CONF_ONLY_COOL_WHEN_HOME, False))
         self.stop_at_comfort_temperature = bool(controls.get(c.CONF_STOP_AT_COMFORT_TEMPERATURE, self.config_entry.options.get(c.CONF_MANUAL_COOLING_BEHAVIOUR) == "stop"))
         self.automatic_target_notifications = bool(controls.get(c.CONF_AUTOMATIC_TARGET_NOTIFICATIONS, True))
+        self.automatic_sun_shading = bool(controls.get(c.CONF_SHADE_ENABLED, False))
+        shade_state = stored.get("shade", {})
+        self._shade_morning_azimuth = float(shade_state.get(c.CONF_SHADE_MORNING_AZIMUTH, c.DEFAULT_SHADE_MORNING_AZIMUTH))
+        self._shade_minimum_morning_elevation = float(shade_state.get("minimum_morning_elevation", c.DEFAULT_SHADE_MORNING_ELEVATION))
+        self._shade_afternoon_azimuth = float(shade_state.get(c.CONF_SHADE_AFTERNOON_AZIMUTH, c.DEFAULT_SHADE_AFTERNOON_AZIMUTH))
+        self._shade_overlap_minutes = float(shade_state.get(c.CONF_SHADE_OVERLAP_MINUTES, c.DEFAULT_SHADE_OVERLAP_MINUTES))
+        self._shade_overlap_started_at = shade_state.get("overlap_started_at")
+        self._shade_manual_override_phase = shade_state.get("manual_override_phase")
         last = session.get("last")
         legacy_delay = float(session.get("reactivate_delay", 0)) * float(self.config_entry.options.get(c.CONF_EVAL_INTERVAL, c.DEFAULT_EVAL_INTERVAL))
         self._session = CachedState(reactivate_at=float(session.get("reactivate_at", dt_util.utcnow().timestamp() + legacy_delay if legacy_delay else 0)), tolerated=int(session.get("tolerated", 0)), last=HomeOutput(last) if last else None, failed_to_change=int(session.get("failed_to_change", 0)), solar_run_eligible=bool(session.get("solar_run_eligible", False)), solar_lost_at=session.get("solar_lost_at"), solar_recovered_at=session.get("solar_recovered_at"), manual_seen_home=bool(session.get("manual_seen_home", False)))
@@ -164,9 +200,30 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             person_entities = [state.entity_id for state in self.hass.states.async_all("person")]
             self._occupancy_unsub = async_track_state_change_event(self.hass, list(dict.fromkeys([self.occupancy_entity_id, *person_entities])), self._async_handle_occupancy_change)
             self._mobile_action_unsub = self.hass.bus.async_listen(c.EVENT_MOBILE_APP_ACTION, self._async_handle_mobile_action)
+            shade_entities = (
+                [
+                    entity_id
+                    for entity_id in (
+                        c.SUN_ENTITY_ID,
+                        self.shade_morning_cover_entity_id,
+                        self.shade_afternoon_cover_entity_id,
+                        self.shade_room_in_use_entity_id,
+                    )
+                    if entity_id
+                ]
+                if self.shade_morning_cover_entity_id and self.shade_afternoon_cover_entity_id
+                else []
+            )
+            if shade_entities:
+                self._shade_unsub = async_track_state_change_event(
+                    self.hass, list(dict.fromkeys(shade_entities)), self._async_handle_shade_change
+                )
             self.config_entry.async_on_unload(self._unsubscribe_climate)
 
-    async def async_set_control(self, key: str, value: bool) -> None: setattr(self, key, value); await self._save_state()
+    async def async_set_control(self, key: str, value: bool) -> None:
+        setattr(self, key, value)
+        await self._save_state()
+        if key == c.CONF_SHADE_ENABLED: await self.async_run_shade_evaluation("switch")
     async def async_shutdown(self) -> None:
         self._unsubscribe_climate()
         tasks = tuple(self._climate_tasks)
@@ -185,6 +242,7 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         if self._climate_unsub is not None: self._climate_unsub(); self._climate_unsub = None
         if self._occupancy_unsub is not None: self._occupancy_unsub(); self._occupancy_unsub = None
         if self._mobile_action_unsub is not None: self._mobile_action_unsub(); self._mobile_action_unsub = None
+        if self._shade_unsub is not None: self._shade_unsub(); self._shade_unsub = None
     @staticmethod
     def _valid_setpoint(value: object) -> float | None:
         return float(value) if isinstance(value, (int, float)) and isfinite(value) else None
@@ -193,6 +251,191 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         self._target_notified = False
         self._manual_target_armed = False
         self._automatic_setpoint = self._adjusted_setpoint = self._observed_setpoint = None
+
+    def _shade_room_in_use(self) -> bool:
+        entity_id = self.shade_room_in_use_entity_id
+        if not entity_id: return False
+        state = self.hass.states.get(entity_id)
+        if state is None or str(state.state).lower() in {STATE_UNKNOWN, STATE_UNAVAILABLE}: return True
+        return str(state.state).lower() != "off"
+
+    def _shade_cover_position(self, entity_id: str) -> int | None:
+        state = self.hass.states.get(entity_id)
+        if state is None or str(state.state).lower() in {STATE_UNKNOWN, STATE_UNAVAILABLE}: return None
+        position = state.attributes.get("current_position")
+        return int(position) if isinstance(position, (int, float)) else 0 if state.state == "closed" else 100 if state.state == "open" else None
+
+    def _shade_arc_times(self) -> dict[str, time]:
+        from astral.sun import azimuth, elevation, noon  # type: ignore[import-untyped]  # noqa: PLC0415
+
+        local_now = dt_util.now()
+        today = local_now.date()
+        if today in self._shade_arc_time_cache: return self._shade_arc_time_cache[today]
+        observer = get_astral_observer(self.hass)
+        solar_noon = dt_util.as_local(noon(observer, today))
+        results: dict[str, time] = {}
+        for key, target, morning in (
+            ("morning", self._shade_morning_azimuth, True),
+            ("afternoon", self._shade_afternoon_azimuth, False),
+        ):
+            candidates: list[tuple[float, datetime]] = []
+            for minute in range(24 * 60):
+                point = datetime.combine(today, time(), tzinfo=local_now.tzinfo) + timedelta(minutes=minute)
+                point_elevation = elevation(observer, point)
+                minimum_elevation = self._shade_minimum_morning_elevation if morning else 0
+                if (point <= solar_noon) is not morning or point_elevation < minimum_elevation: continue
+                distance = abs((azimuth(observer, point) - target + 180) % 360 - 180)
+                candidates.append((distance, point))
+            if candidates: results[key] = min(candidates, key=lambda item: item[0])[1].time().replace(tzinfo=None)
+            elif key == "morning": results[key] = time(9, 30)
+            else: results[key] = time(14, 0)
+        self._shade_arc_time_cache[today] = results
+        return results
+
+    def shade_arc_time(self, key: str) -> time: return self._shade_arc_times()[key]
+
+    def shade_arc_attributes(self, key: str) -> dict[str, float]:
+        from astral.sun import elevation  # noqa: PLC0415
+
+        local_now = dt_util.now()
+        point = datetime.combine(local_now.date(), self.shade_arc_time(key), tzinfo=local_now.tzinfo)
+        target = self._shade_morning_azimuth if key == "morning" else self._shade_afternoon_azimuth
+        return {
+            "sun_azimuth": round(target, 2),
+            "sun_elevation": round(elevation(get_astral_observer(self.hass), point), 2),
+            "minimum_sun_elevation": self._shade_minimum_morning_elevation if key == "morning" else 0.0,
+        }
+
+    async def async_set_shade_arc_time(self, key: str, value: time) -> None:
+        from astral.sun import azimuth, elevation, noon  # noqa: PLC0415
+
+        point = datetime.combine(dt_util.now().date(), value, tzinfo=dt_util.now().tzinfo)
+        observer = get_astral_observer(self.hass)
+        solar_noon = dt_util.as_local(noon(observer, dt_util.now().date()))
+        if elevation(observer, point) <= 0 or (point <= solar_noon) is not (key == "morning"):
+            raise ServiceValidationError(
+                translation_domain=c.DOMAIN,
+                translation_key="invalid_sun_arc",
+            )
+        target = float(azimuth(observer, point))
+        if key == "morning": self._shade_morning_azimuth = target
+        elif key == "afternoon": self._shade_afternoon_azimuth = target
+        else: raise ValueError(f"unknown shade arc: {key}")
+        self._shade_arc_time_cache.clear()
+        await self._save_state()
+        self.async_update_listeners()
+        await self.async_run_shade_evaluation("sun_arc")
+
+    async def async_set_shade_overlap(self, value: float) -> None:
+        if not isfinite(value) or not 0 <= value <= 120: raise ServiceValidationError(translation_domain=c.DOMAIN, translation_key="invalid_shade_overlap")
+        self._shade_overlap_minutes = value
+        await self._save_state()
+        self.async_update_listeners()
+        await self.async_run_shade_evaluation("overlap")
+
+    async def async_run_shade_evaluation(self, trigger: str) -> None:
+        async with self._lock:
+            result = await self._async_evaluate_shade()
+            self.data = replace(
+                self.data, shade_phase=result.phase, shade_decision=result.reason
+            )
+            home, _ = self._build_home_input()
+            await self._sync_full_status_activity(home, self._active_aircon_timer())
+            self.async_update_listeners()
+            await self._save_state()
+
+    async def _async_evaluate_shade(self) -> ShadeResult:
+        covers_configured = bool(self.shade_morning_cover_entity_id and self.shade_afternoon_cover_entity_id)
+        sun = self.hass.states.get(c.SUN_ENTITY_ID)
+        if not covers_configured:
+            result = ShadeResult(ShadePhase.UNAVAILABLE, "Shade covers not configured", None, None)
+        else:
+            above = None if sun is None else sun.state == "above_horizon"
+            rising = sun.attributes.get("rising") if sun is not None else None
+            raw_azimuth = sun.attributes.get("azimuth") if sun is not None else None
+            raw_elevation = sun.attributes.get("elevation") if sun is not None else None
+            azimuth_value = float(raw_azimuth) if isinstance(raw_azimuth, (int, float)) else None
+            elevation_value = float(raw_elevation) if isinstance(raw_elevation, (int, float)) else None
+            enabled = self.automatic_sun_shading and self.control_mode is not c.ControlMode.DISABLED
+            civil_dawn = get_astral_event_date(self.hass, "dawn")
+            local_now = dt_util.now()
+            civil_daylight = (
+                None
+                if sun is None
+                else bool(
+                    above is True
+                    or (
+                        civil_dawn is not None
+                        and rising is True
+                        and dt_util.as_local(civil_dawn) <= local_now
+                    )
+                )
+            )
+            result = shade(
+                ShadeInput(
+                    enabled=enabled,
+                    sun_above_horizon=civil_daylight,
+                    sun_rising=bool(rising) if isinstance(rising, bool) else None,
+                    sun_azimuth=azimuth_value,
+                    sun_elevation=elevation_value,
+                    morning_azimuth=self._shade_morning_azimuth,
+                    afternoon_azimuth=self._shade_afternoon_azimuth,
+                    minimum_morning_elevation=self._shade_minimum_morning_elevation,
+                    now=dt_util.utcnow().timestamp(),
+                    overlap_minutes=self._shade_overlap_minutes,
+                    afternoon_overlap_started_at=self._shade_overlap_started_at,
+                    room_in_use=self._shade_room_in_use(),
+                )
+            )
+            if self._shade_manual_override_phase != result.phase.value:
+                self._shade_manual_override_phase = None
+            if result.phase is ShadePhase.AFTERNOON_OVERLAP and self._shade_overlap_started_at is None:
+                self._shade_overlap_started_at = dt_util.utcnow().timestamp()
+                result = shade(
+                    ShadeInput(
+                        enabled=enabled,
+                        sun_above_horizon=civil_daylight,
+                        sun_rising=bool(rising) if isinstance(rising, bool) else None,
+                        sun_azimuth=azimuth_value,
+                        sun_elevation=elevation_value,
+                        morning_azimuth=self._shade_morning_azimuth,
+                        afternoon_azimuth=self._shade_afternoon_azimuth,
+                        minimum_morning_elevation=self._shade_minimum_morning_elevation,
+                        now=self._shade_overlap_started_at,
+                        overlap_minutes=self._shade_overlap_minutes,
+                        afternoon_overlap_started_at=self._shade_overlap_started_at,
+                        room_in_use=self._shade_room_in_use(),
+                        manual_override_phase=self._shade_manual_override_phase,
+                    )
+                )
+            elif result.phase not in (ShadePhase.AFTERNOON_OVERLAP, ShadePhase.AFTERNOON):
+                self._shade_overlap_started_at = None
+            self._shade_recommended_result = result
+            if self._shade_manual_override_phase == result.phase.value:
+                result = ShadeResult(ShadePhase.MANUAL, "Manual curtain choice retained", None, None)
+            elif self._shade_room_in_use() and result.morning_position is not None:
+                result = ShadeResult(ShadePhase.DEFERRED, result.reason + "; room is in use", None, None)
+        self._shade_last_result = result
+        if result.morning_position is not None and self.control_mode is c.ControlMode.AUTOMATIC:
+            await self._async_apply_shade(result)
+        elif result.morning_position is not None and self.control_mode is c.ControlMode.MONITOR:
+            c.LOGGER.info("MONITOR: would apply shade state %s", result.phase.value)
+        self._shade_last_result = result
+        return result
+
+    async def _async_apply_shade(self, result: ShadeResult) -> None:
+        self._shade_write_in_progress = True
+        try:
+            for entity_id, target in (
+                (self.shade_morning_cover_entity_id, result.morning_position),
+                (self.shade_afternoon_cover_entity_id, result.afternoon_position),
+            ):
+                if target is None: continue
+                current = self._shade_cover_position(entity_id)
+                if current is None or abs(current - target) < 1: continue
+                self._shade_expected_positions[entity_id] = (target, dt_util.utcnow().timestamp() + 120)
+                await self._call_service("cover", "set_cover_position", {"entity_id": entity_id, "position": target})
+        finally: self._shade_write_in_progress = False
 
     @callback
     def _async_handle_climate_change(self, event: Event[EventStateChangedData]) -> None:
@@ -262,6 +505,26 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             self._climate_tasks.add(task); task.add_done_callback(self._climate_tasks.discard)
 
     @callback
+    def _async_handle_shade_change(self, event: Event[EventStateChangedData]) -> None:
+        old, new = event.data["old_state"], event.data["new_state"]
+        if old is None or new is None or old == new: return
+        entity_id = event.data["entity_id"]
+        if entity_id in (self.shade_morning_cover_entity_id, self.shade_afternoon_cover_entity_id):
+            expected = self._shade_expected_positions.get(entity_id)
+            if expected is not None and dt_util.utcnow().timestamp() < expected[1]:
+                if self._shade_cover_position(entity_id) == expected[0]:
+                    self._shade_expected_positions.pop(entity_id, None)
+                return
+            if not self._shade_write_in_progress and not self._shade_room_in_use():
+                self._shade_manual_override_phase = self._shade_last_result.phase.value
+        elif entity_id == self.shade_room_in_use_entity_id and self._shade_room_in_use():
+            self._shade_manual_override_phase = None
+        task = self.hass.async_create_task(
+            self._async_run_shade_event_evaluation(), f"home_rules shade {entity_id}"
+        )
+        self._climate_tasks.add(task); task.add_done_callback(self._climate_tasks.discard)
+
+    @callback
     def _async_handle_mobile_action(self, event: Event) -> None:
         action = event.data.get("action")
         if action in (c.ACTION_COMFORT_COOL, c.ACTION_COMFORT_DISMISS):
@@ -270,6 +533,17 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             task = self.hass.async_create_task(self._async_extend_aircon_timer(), "home_rules timer extension")
         else: return
         self._climate_tasks.add(task); task.add_done_callback(self._climate_tasks.discard)
+
+    async def _async_run_shade_event_evaluation(self) -> None:
+        async with self._lock:
+            result = await self._async_evaluate_shade()
+            self.data = replace(
+                self.data, shade_phase=result.phase, shade_decision=result.reason
+            )
+            home, _ = self._build_home_input()
+            await self._sync_full_status_activity(home, self._active_aircon_timer())
+            self.async_update_listeners()
+            await self._save_state()
 
     async def _async_extend_aircon_timer(self) -> None:
         async with self._lock:
@@ -384,6 +658,7 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             if adjustment is HomeOutput.NO_CHANGE and home.auto and home.enabled and home.temperature_available and home.aircon_mode in (AirconMode.COOL, AirconMode.DRY) and self.control_mode is c.ControlMode.AUTOMATIC:
                 climate = self._state(c.CONF_CLIMATE_ENTITY_ID, "climate")
                 if climate.attributes.get("temperature") is not None and climate.attributes["temperature"] != target_temperature: await self._set_climate_target(target_temperature)
+            shade_result = await self._async_evaluate_shade()
             timer = self._active_aircon_timer() if adjustment is not HomeOutput.OFF else None
             if previous is not None and previous != self._session.last and adjustment is not HomeOutput.RESET and (self._first_refresh_done or adjustment is not HomeOutput.TIMER): self._last_changed = now; await self._maybe_notify(previous, current, adjustment)
             activity_home = home
@@ -393,12 +668,12 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             await self._maybe_notify_target(home, adjustment, params)
             await self._maybe_prompt_for_comfort(home, adjustment, prompt_service)
             mode = HomeOutput.TIMER if timer is not None and home.enabled else self._session.last or current
-            record = {"time": now, "trigger": trigger, "current": current.value, "adjustment": adjustment.value, "mode": mode.value, "reason": reason, "dry_run": is_monitor, "control_mode": self.control_mode.value, "power_policy": self.power_policy.value, "target_temperature": target_temperature, "adjusted_setpoint": self._adjusted_setpoint, "stop_at_comfort_temperature": params.stop_at_comfort_temperature, "automatic_target_notifications": self.automatic_target_notifications, "raw_generation": home.generation, "smoothed_generation": round(smoothed_gen, 1), "fallback_inputs": dict(self._fallback_inputs), "reactivate_delay_remaining": max(0.0, self._session.reactivate_at - home.now), "solar_run_on_deadline": self._session.solar_run_on_deadline(params)} | {k: getattr(home, k) for k in _HOME_RECORD_FIELDS} | {k: getattr(self._session, k) for k in _SESSION_RECORD_FIELDS}
+            record = {"time": now, "trigger": trigger, "current": current.value, "adjustment": adjustment.value, "mode": mode.value, "reason": reason, "dry_run": is_monitor, "control_mode": self.control_mode.value, "power_policy": self.power_policy.value, "target_temperature": target_temperature, "adjusted_setpoint": self._adjusted_setpoint, "stop_at_comfort_temperature": params.stop_at_comfort_temperature, "automatic_target_notifications": self.automatic_target_notifications, "raw_generation": home.generation, "smoothed_generation": round(smoothed_gen, 1), "fallback_inputs": dict(self._fallback_inputs), "reactivate_delay_remaining": max(0.0, self._session.reactivate_at - home.now), "solar_run_on_deadline": self._session.solar_run_on_deadline(params), "shade_phase": shade_result.phase.value, "shade_decision": shade_result.reason, "shade_manual_override": self._shade_manual_override_phase, "shade_room_in_use": self._shade_room_in_use()} | {k: getattr(home, k) for k in _HOME_RECORD_FIELDS} | {k: getattr(self._session, k) for k in _SESSION_RECORD_FIELDS}
             record["parameters"] = asdict(params)
             self._last_record = record; self._recent.appendleft(record); await self._save_state(); self.hass.bus.async_fire(c.EVENT_EVALUATION, record)
             for issue in _CLEAR_ISSUES: self._clear_issue(issue)
             self._first_refresh_done = True
-            return CoordinatorData(mode=mode, adjustment=adjustment, decision=f"{mode.value} - {reason}", solar_available=home.have_solar, auto_mode=self._auto_mode, timer_finishes_at=timer, last_evaluated=now, last_changed=self._last_changed)
+            return CoordinatorData(mode=mode, adjustment=adjustment, decision=f"{mode.value} - {reason}", solar_available=home.have_solar, auto_mode=self._auto_mode, timer_finishes_at=timer, last_evaluated=now, last_changed=self._last_changed, shade_phase=shade_result.phase, shade_decision=shade_result.reason)
 
     async def _maybe_notify(self, previous: HomeOutput, current: HomeOutput, adjustment: HomeOutput) -> None:
         _emoji = {"Cool": "❄️", "Dry": "💧", "Off": "⏹", "On": "🔛", "Timer": "⏱", "Disabled": "⏸", "Reset": "🔄"}
@@ -439,14 +714,12 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
                 self._live_activity_mode = "complete"
                 if await self._send_notification({
                     "title": "Aircon",
-                    "message": f"Timer complete · Aircon off · Room {self._temperature_status(home)} · Battery {self._battery_status(home)}",
+                    "message": f"Aircon off · {self._comfort_status(home)} · Battery {self._battery_status(home)}",
                     "data": {
                         "tag": c.NOTIFICATION_TAG_TIMER,
                         "live_update": True,
-                        "progress": 100,
-                        "progress_max": 100,
-                        "notification_icon": "mdi:check-circle",
-                        "notification_icon_color": "#4CAF50",
+                        "notification_icon": "mdi:power-off",
+                        "notification_icon_color": "#607D8B",
                         "silent": True,
                     },
                 }, service):
@@ -499,20 +772,28 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
     async def _sync_full_status_activity(self, home: HomeInput, timer: datetime | None) -> None:
         services = self.full_status_notification_services
         if not services: return
-        running = home.aircon_mode not in (AirconMode.OFF, AirconMode.UNKNOWN)
-        if running:
+        aircon_running = home.aircon_mode not in (AirconMode.OFF, AirconMode.UNKNOWN)
+        shade_recommendation = self._shade_activity_recommendation()
+        shade_active = self.automatic_sun_shading and self._shade_last_result.phase in (
+            ShadePhase.MANUAL,
+            ShadePhase.DEFERRED,
+        )
+        if aircon_running or shade_active:
             was_active = self._full_status_active
             self._full_status_completed_at = None
             self._full_status_active = True
             mode = home.aircon_mode.value.title()
+            title = "Home Comfort" if shade_active else "Aircon"
+            shade_status = f" · {shade_recommendation}" if shade_recommendation else ""
+            aircon_status = f"{mode} · " if aircon_running else "Aircon off · "
             details: dict[str, Any] = {
-                "title": "Aircon",
-                "message": f"{mode} · Room {self._temperature_status(home)} · Battery {self._battery_status(home)}",
+                "title": title,
+                "message": f"{aircon_status}Room {self._temperature_status(home)} · Battery {self._battery_status(home)}{shade_status}",
                 "data": {
                     "tag": c.NOTIFICATION_TAG_TIMER,
                     "live_update": True,
-                    "notification_icon": "mdi:air-conditioner",
-                    "notification_icon_color": {"cool": "#03A9F4", "dry": "#26A69A"}.get(home.aircon_mode.value, "#F9A825"),
+                    "notification_icon": "mdi:home-thermometer" if shade_active else "mdi:air-conditioner",
+                    "notification_icon_color": "#F9A825" if shade_active else {"cool": "#03A9F4", "dry": "#26A69A"}.get(home.aircon_mode.value, "#F9A825"),
                     "silent": was_active,
                 },
             }
@@ -530,14 +811,12 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             self._full_status_completed_at = dt_util.utcnow()
             completion = {
                 "title": "Aircon",
-                "message": f"Aircon off · Room {self._temperature_status(home)} · Battery {self._battery_status(home)}",
+                "message": f"Aircon off · {self._comfort_status(home)} · Battery {self._battery_status(home)}",
                 "data": {
                     "tag": c.NOTIFICATION_TAG_TIMER,
                     "live_update": True,
-                    "progress": 100,
-                    "progress_max": 100,
                     "notification_icon": "mdi:power-off",
-                    "notification_icon_color": "#4CAF50",
+                    "notification_icon_color": "#607D8B",
                     "silent": True,
                 },
             }
@@ -572,6 +851,27 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
     @staticmethod
     def _temperature_status(home: HomeInput) -> str:
         return f"{home.temperature:g}°C" if home.temperature_available and home.temperature is not None else "unknown"
+
+    def _shade_activity_recommendation(self) -> str | None:
+        if self._shade_last_result.phase not in (ShadePhase.MANUAL, ShadePhase.DEFERRED):
+            return None
+        result = self._shade_recommended_result
+        action = {
+            ShadePhase.NIGHT: "Close both curtains",
+            ShadePhase.OPEN: "Open both curtains",
+            ShadePhase.MORNING: "Close the verandah curtain",
+            ShadePhase.AFTERNOON_OVERLAP: "Close both curtains",
+            ShadePhase.AFTERNOON: "Close the backyard curtain",
+        }.get(result.phase)
+        return f"Recommend: {action}" if action else None
+
+    def _comfort_status(self, home: HomeInput) -> str:
+        if not home.temperature_available or home.temperature is None: return "Temperature unknown"
+        temperature = home.temperature
+        if temperature <= self.parameters.temperature_cool: label = "Cooled"
+        elif temperature <= self.parameters.temperature_threshold: label = "Comfortable"
+        else: label = "Warm"
+        return f"{label} {temperature:g}°C"
 
     @staticmethod
     def _battery_status(home: HomeInput) -> str:
@@ -849,7 +1149,7 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
     async def _save_state(self) -> None:
         session = asdict(self._session); session["last"] = self._session.last.value if self._session.last else None
         history_size = max(1, int(self.config_entry.options.get(c.CONF_SMOOTHING_WINDOW, c.DEFAULT_SMOOTHING_WINDOW)))
-        await self._store.async_save({"controls": {"mode": self.control_mode.value, c.CONF_POWER_POLICY: self.power_policy.value, "cooling_enabled": self.cooling_enabled, c.CONF_DRY_MODE_ENABLED: self.dry_mode_enabled, c.CONF_ONLY_COOL_WHEN_HOME: self.only_cool_when_home, c.CONF_STOP_AT_COMFORT_TEMPERATURE: self.stop_at_comfort_temperature, c.CONF_AUTOMATIC_TARGET_NOTIFICATIONS: self.automatic_target_notifications}, "session": session, "auto_mode": self._auto_mode, "last_changed": self._last_changed, "recent_evaluations": list(self._recent)[:history_size], "aircon_run_started_at": self._aircon_run_started_at and self._aircon_run_started_at.isoformat(), "aircon_timer_finishes_at": self._aircon_timer_finishes_at and self._aircon_timer_finishes_at.isoformat(), "aircon_timer_aligned": self._aircon_timer_aligned, "target_notified": self._target_notified, "manual_target_armed": self._manual_target_armed, "comfort_prompt_sent": self._comfort_prompt_sent, "comfort_prompt_service": self._comfort_prompt_service, "comfort_action_pending": self._comfort_action_pending, "live_activity_active": self._live_activity_active, "live_activity_mode": self._live_activity_mode, "live_activity_service": self._live_activity_service, "live_activity_completed_at": self._live_activity_completed_at and self._live_activity_completed_at.isoformat(), "full_status_active": self._full_status_active, "full_status_completed_at": self._full_status_completed_at and self._full_status_completed_at.isoformat(), "aircon_timer_completion_pending": self._aircon_timer_completion_pending, "automatic_setpoint": self._automatic_setpoint, "adjusted_setpoint": self._adjusted_setpoint, "parameters": dict(self._parameters)})
+        await self._store.async_save({"controls": {"mode": self.control_mode.value, c.CONF_POWER_POLICY: self.power_policy.value, "cooling_enabled": self.cooling_enabled, c.CONF_DRY_MODE_ENABLED: self.dry_mode_enabled, c.CONF_ONLY_COOL_WHEN_HOME: self.only_cool_when_home, c.CONF_STOP_AT_COMFORT_TEMPERATURE: self.stop_at_comfort_temperature, c.CONF_AUTOMATIC_TARGET_NOTIFICATIONS: self.automatic_target_notifications, c.CONF_SHADE_ENABLED: self.automatic_sun_shading}, "session": session, "auto_mode": self._auto_mode, "last_changed": self._last_changed, "recent_evaluations": list(self._recent)[:history_size], "aircon_run_started_at": self._aircon_run_started_at and self._aircon_run_started_at.isoformat(), "aircon_timer_finishes_at": self._aircon_timer_finishes_at and self._aircon_timer_finishes_at.isoformat(), "aircon_timer_aligned": self._aircon_timer_aligned, "target_notified": self._target_notified, "manual_target_armed": self._manual_target_armed, "comfort_prompt_sent": self._comfort_prompt_sent, "comfort_prompt_service": self._comfort_prompt_service, "comfort_action_pending": self._comfort_action_pending, "live_activity_active": self._live_activity_active, "live_activity_mode": self._live_activity_mode, "live_activity_service": self._live_activity_service, "live_activity_completed_at": self._live_activity_completed_at and self._live_activity_completed_at.isoformat(), "full_status_active": self._full_status_active, "full_status_completed_at": self._full_status_completed_at and self._full_status_completed_at.isoformat(), "aircon_timer_completion_pending": self._aircon_timer_completion_pending, "automatic_setpoint": self._automatic_setpoint, "adjusted_setpoint": self._adjusted_setpoint, "parameters": dict(self._parameters), "shade": {c.CONF_SHADE_MORNING_AZIMUTH: self._shade_morning_azimuth, c.CONF_SHADE_AFTERNOON_AZIMUTH: self._shade_afternoon_azimuth, c.CONF_SHADE_OVERLAP_MINUTES: self._shade_overlap_minutes, "minimum_morning_elevation": self._shade_minimum_morning_elevation, "overlap_started_at": self._shade_overlap_started_at, "manual_override_phase": self._shade_manual_override_phase}})
 
     def _create_issue(self, issue: str, placeholders: dict[str, str]) -> None:
         ir.async_create_issue(self.hass, c.DOMAIN, f"{self.config_entry.entry_id}_{issue}", is_fixable=False, is_persistent=False, severity=ir.IssueSeverity.ERROR, translation_key=issue, translation_placeholders=placeholders)

@@ -2,7 +2,7 @@
 # ruff: noqa: E501, E701, E702
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, time
 from typing import Any
 
 from homeassistant.components.binary_sensor import BinarySensorEntity, BinarySensorEntityDescription
@@ -11,6 +11,7 @@ from homeassistant.components.number import NumberEntity, NumberEntityDescriptio
 from homeassistant.components.select import SelectEntity
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorEntityDescription
 from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
+from homeassistant.components.time import TimeEntity, TimeEntityDescription
 from homeassistant.const import EntityCategory, UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -22,10 +23,10 @@ from . import const as c
 from .coordinator import HomeRulesConfigEntry, HomeRulesCoordinator
 
 _DIAG, _CONF, _TS, _DUR = EntityCategory.DIAGNOSTIC, EntityCategory.CONFIG, SensorDeviceClass.TIMESTAMP, SensorDeviceClass.DURATION
-_RECENT_DECISION_FIELDS = ("time", "trigger", "current", "adjustment", "mode", "reason", "raw_generation", "smoothed_generation", "grid_usage", "temperature", "humidity", "battery_discharge", "battery_soc", "someone_home", "solar_forecast_recovery")
+_RECENT_DECISION_FIELDS = ("time", "trigger", "current", "adjustment", "mode", "reason", "raw_generation", "smoothed_generation", "grid_usage", "temperature", "humidity", "battery_discharge", "battery_soc", "someone_home", "solar_forecast_recovery", "shade_phase", "shade_decision", "shade_manual_override", "shade_room_in_use")
 type Entry = HomeRulesConfigEntry
 type Coord = HomeRulesCoordinator
-_ENTITY_IDS = {"mode": f"sensor.{c.DOMAIN}_mode", "adjustment": f"sensor.{c.DOMAIN}_action", "timer_finishes_at": f"sensor.{c.DOMAIN}_timer_countdown", "temperature_cool": f"number.{c.DOMAIN}_cool_setpoint", "temperature_threshold": f"number.{c.DOMAIN}_temperature_threshold", c.CONF_STOP_AT_COMFORT_TEMPERATURE: f"switch.{c.DOMAIN}_{c.CONF_STOP_AT_COMFORT_TEMPERATURE}", "power_policy": f"select.{c.DOMAIN}_power_policy"}
+_ENTITY_IDS = {"mode": f"sensor.{c.DOMAIN}_mode", "adjustment": f"sensor.{c.DOMAIN}_action", "timer_finishes_at": f"sensor.{c.DOMAIN}_timer_countdown", "temperature_cool": f"number.{c.DOMAIN}_cool_setpoint", "temperature_threshold": f"number.{c.DOMAIN}_temperature_threshold", c.CONF_STOP_AT_COMFORT_TEMPERATURE: f"switch.{c.DOMAIN}_{c.CONF_STOP_AT_COMFORT_TEMPERATURE}", c.CONF_SHADE_ENABLED: f"switch.{c.DOMAIN}_{c.CONF_SHADE_ENABLED}", "power_policy": f"select.{c.DOMAIN}_power_policy"}
 
 
 def _sensor(key: str, **kwargs: Any) -> SensorEntityDescription: return SensorEntityDescription(key=key, translation_key=key, **kwargs)
@@ -38,12 +39,14 @@ SENSORS = (
     _sensor("last_evaluated", device_class=_TS, entity_category=_DIAG),
     _sensor("last_changed", device_class=_TS, entity_category=_DIAG),
     _sensor("timer_finishes_at", device_class=_DUR, native_unit_of_measurement=UnitOfTime.SECONDS, entity_category=_DIAG),
+    _sensor("shade_phase", entity_category=_DIAG),
+    _sensor("shade_decision", entity_category=_DIAG),
 )
 BINARY_SENSORS = (
     BinarySensorEntityDescription(key="solar_available", translation_key="solar_available", entity_category=_DIAG),
     BinarySensorEntityDescription(key="auto_mode", translation_key="auto_mode", entity_category=_DIAG),
 )
-SWITCHES = tuple(SwitchEntityDescription(key=k, translation_key=k, entity_category=_CONF) for k in ("cooling_enabled", "dry_mode_enabled", c.CONF_ONLY_COOL_WHEN_HOME, c.CONF_STOP_AT_COMFORT_TEMPERATURE, c.CONF_AUTOMATIC_TARGET_NOTIFICATIONS))
+SWITCHES = tuple(SwitchEntityDescription(key=k, translation_key=k, entity_category=_CONF) for k in ("cooling_enabled", "dry_mode_enabled", c.CONF_ONLY_COOL_WHEN_HOME, c.CONF_STOP_AT_COMFORT_TEMPERATURE, c.CONF_AUTOMATIC_TARGET_NOTIFICATIONS, c.CONF_SHADE_ENABLED))
 
 
 class HomeRulesEntity(CoordinatorEntity[HomeRulesCoordinator]):
@@ -144,6 +147,7 @@ NUMBERS = tuple(
     for spec in (
         ("temperature_threshold", c.MIN_TEMPERATURE, c.MAX_TEMPERATURE, 0.5, "°C", c.CONF_TEMPERATURE_THRESHOLD, c.DEFAULT_TEMPERATURE_THRESHOLD),
         ("temperature_cool", c.MIN_TEMPERATURE, c.MAX_TEMPERATURE, 0.5, "°C", c.CONF_TEMPERATURE_COOL, c.DEFAULT_TEMPERATURE_COOL),
+        (c.CONF_SHADE_OVERLAP_MINUTES, 0, 120, 1, "min", c.CONF_SHADE_OVERLAP_MINUTES, c.DEFAULT_SHADE_OVERLAP_MINUTES),
     )
 )
 
@@ -156,9 +160,44 @@ class HomeRulesNumberEntity(HomeRulesEntity, NumberEntity):
         super().__init__(entry, coordinator, description.key); self.entity_description = description
 
     @property
-    def native_value(self) -> float: return self.coordinator.get_parameter(self.entity_description.conf_key, self.entity_description.default)
+    def native_value(self) -> float:
+        if self.entity_description.conf_key == c.CONF_SHADE_OVERLAP_MINUTES: return self.coordinator.shade_overlap_minutes
+        return self.coordinator.get_parameter(self.entity_description.conf_key, self.entity_description.default)
     async def async_set_native_value(self, value: float) -> None:
-        await self.coordinator.async_set_parameter(self.entity_description.conf_key, value); self.async_write_ha_state()
+        if self.entity_description.conf_key == c.CONF_SHADE_OVERLAP_MINUTES:
+            await self.coordinator.async_set_shade_overlap(value)
+        else:
+            await self.coordinator.async_set_parameter(self.entity_description.conf_key, value)
+        self.async_write_ha_state()
+
+
+@dataclass(frozen=True)
+class ShadeTimeDescription(TimeEntityDescription):
+    arc_key: str = ""
+
+
+SHADE_TIMES = (
+    ShadeTimeDescription(key="morning_sun_arc", translation_key="morning_sun_arc", entity_category=_CONF, arc_key="morning"),
+    ShadeTimeDescription(key="afternoon_sun_arc", translation_key="afternoon_sun_arc", entity_category=_CONF, arc_key="afternoon"),
+)
+
+
+class HomeRulesShadeTimeEntity(HomeRulesEntity, TimeEntity):
+    entity_description: ShadeTimeDescription
+
+    def __init__(self, entry: Entry, coordinator: Coord, description: ShadeTimeDescription) -> None:
+        super().__init__(entry, coordinator, description.key); self.entity_description = description
+
+    @property
+    def native_value(self) -> time: return self.coordinator.shade_arc_time(self.entity_description.arc_key)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, float]:
+        return self.coordinator.shade_arc_attributes(self.entity_description.arc_key)
+
+    async def async_set_value(self, value: time) -> None:
+        await self.coordinator.async_set_shade_arc_time(self.entity_description.arc_key, value)
+        self.async_write_ha_state()
 
 
 async def async_setup_sensor_entry(hass: HomeAssistant, entry: Entry, add: AddEntitiesCallback) -> None: add(HomeRulesSensor(entry, entry.runtime_data, description) for description in SENSORS)
@@ -167,3 +206,4 @@ async def async_setup_select_entry(hass: HomeAssistant, entry: Entry, add: AddEn
 async def async_setup_switch_entry(hass: HomeAssistant, entry: Entry, add: AddEntitiesCallback) -> None: add(HomeRulesSwitch(entry, entry.runtime_data, description) for description in SWITCHES)
 async def async_setup_button_entry(hass: HomeAssistant, entry: Entry, add: AddEntitiesCallback) -> None: add([HomeRulesEvaluateButton(entry, entry.runtime_data)])
 async def async_setup_number_entry(hass: HomeAssistant, entry: Entry, add: AddEntitiesCallback) -> None: add(HomeRulesNumberEntity(entry, entry.runtime_data, description) for description in NUMBERS)
+async def async_setup_time_entry(hass: HomeAssistant, entry: Entry, add: AddEntitiesCallback) -> None: add(HomeRulesShadeTimeEntity(entry, entry.runtime_data, description) for description in SHADE_TIMES)

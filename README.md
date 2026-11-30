@@ -15,6 +15,7 @@ Solar-aware aircon automation for Home Assistant.
 
 - Separates **Control Mode** (**Disabled / Monitor / Automatic**) from **Automatic Power Use**.
 - Exposes decision sensors so you can see why a mode/action was chosen.
+- Adds optional, solar-arc-driven curtain shading before active cooling is needed.
 - Can optionally send mode-change alerts to a `notify.*` target.
 - Runtime integration code is intentionally compact to keep maintenance overhead low.
 
@@ -35,6 +36,21 @@ Home Rules manages its own aircon timer internally, so you do not need a separat
 
 `select.home_rules_control_mode` defaults to **Monitor** for safe setup.
 Switch to **Automatic** once you are happy with decisions and want the integration to control your climate entity.
+
+**Automatic Sun Shading** is a separate opt-in switch (`switch.home_rules_automatic_sun_shading`).
+In options, the **Solar Shading** section selects the morning curtain, afternoon curtain, and optional in-use media player.
+Home Rules opens both curtains during civil dawn, closes the morning curtain when the configured Sun arc arrives, then hands shading to the afternoon curtain after the configured overlap.
+
+The **Morning Sun Arc** and **Afternoon Sun Arc** entities show the matching local time for today.
+Setting either time recalibrates the stored Sun direction using today's `sun.sun` geometry, so the displayed time changes naturally through the year.
+The advanced azimuth and elevation are retained in entity diagnostics rather than exposed as the primary controls.
+**Afternoon Shade Overlap** controls how long both curtains stay closed during the hand-off.
+
+If the configured media player is not Off, an automatic curtain move is deferred.
+Home Rules listens for the player turning Off and reapplies the current shade state automatically.
+TV shutdown scripts can call `home_rules.apply_shade` explicitly when no state transition listener is available.
+Manual curtain changes are retained until the next Sun phase.
+The Home Comfort Live Activity only mentions curtains when a manual action is recommended, such as after a TV-related deferral or manual override; normal curtain state is not reported.
 
 **Automatic Power Use** is a separate selector (`select.home_rules_power_policy`):
 
@@ -71,7 +87,8 @@ Two independent device switches control what happens when the house reaches Idea
   Configured full-status recipients receive the same activity enriched with aircon mode, room temperature, and battery percentage; other recipients remain timer-only.
   The full-status activity also follows automatic runs without showing a manual timer.
   The running activity includes an **Extend 15 min** action that adds time to the current deadline without restarting or interrupting the aircon.
-  When the timer turns the aircon off, the activity shows completion for five minutes and then clears; extension is unavailable after completion.
+  When the timer turns the aircon off, the activity shows a grey **Off** state for five minutes and then clears without a progress bar; extension is unavailable while off.
+  The off message reports whether the room is **Cooled**, **Comfortable**, or **Warm**.
 
 Automatic target notifications default on and target stopping defaults off.
 Both require the temperature input to be available; notifications require a configured notification service.

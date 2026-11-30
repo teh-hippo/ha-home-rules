@@ -32,7 +32,8 @@
       "invalid_percentage_unit": "Battery state of charge must report %.",
       "invalid_climate_entity": "Climate must be a climate entity.",
       "invalid_occupancy_entity": "Occupancy must be a person, device tracker, or zone.",
-      "invalid_sensor_entity": "Selected entity must be a sensor."
+      "invalid_sensor_entity": "Selected entity must be a sensor.",
+      "invalid_shade_entity": "Sun shading entity has the wrong domain."
     },
     "abort": {
       "already_configured": "Home Rules is already configured."
@@ -64,7 +65,11 @@
           "grid_invert": "Grid sensor reports export as positive (invert sign)",
           "notification_service": "Diagnostics notification service (optional)",
           "comfort_notification_service": "Comfort prompts and aircon timer service (optional)",
-          "full_status_notification_services": "Full aircon status Live Activity recipients (optional)"
+          "full_status_notification_services": "Home Comfort Live Activity recipients (optional)",
+          "solar_shading": "Solar Shading",
+          "morning_cover_entity_id": "Morning curtain",
+          "afternoon_cover_entity_id": "Afternoon curtain",
+          "room_in_use_entity_id": "Room in-use media player (optional)"
         }
       }
     }
@@ -114,6 +119,12 @@
       },
       "timer_finishes_at": {
         "name": "Timer Countdown"
+      },
+      "shade_phase": {
+        "name": "Shade Phase"
+      },
+      "shade_decision": {
+        "name": "Shade Decision"
       }
     },
     "binary_sensor": {
@@ -156,6 +167,9 @@
       },
       "automatic_target_notifications": {
         "name": "Automatic Target Notifications"
+      },
+      "automatic_sun_shading": {
+        "name": "Automatic Sun Shading"
       }
     },
     "button": {
@@ -169,12 +183,29 @@
       },
       "temperature_cool": {
         "name": "Ideal Temperature"
+      },
+      "afternoon_shade_overlap": {
+        "name": "Afternoon Shade Overlap"
+      }
+    },
+    "time": {
+      "morning_sun_arc": {
+        "name": "Morning Sun Arc"
+      },
+      "afternoon_sun_arc": {
+        "name": "Afternoon Sun Arc"
       }
     }
   },
   "exceptions": {
     "invalid_temperature_range": {
       "message": "Temperature must be between 16 and 32°C."
+    },
+    "invalid_sun_arc": {
+      "message": "Morning arcs must be before solar noon and afternoon arcs after it, while the sun is above the horizon."
+    },
+    "invalid_shade_overlap": {
+      "message": "Shade overlap must be between 0 and 120 minutes."
     },
     "update_failed": {
       "message": "Failed to evaluate Home Rules: {error}"

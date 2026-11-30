@@ -541,7 +541,48 @@ async def test_full_status_activity_tracks_automatic_run(hass, coord_factory, vi
     ]
     assert len(completion) == 1
     assert "actions" not in completion[0].data["data"]
-    assert completion[0].data["message"] == "Aircon off · Room 25°C · Battery unknown"
+    assert completion[0].data["message"] == "Aircon off · Warm 25°C · Battery unknown"
+    assert "progress" not in completion[0].data["data"]
+    assert completion[0].data["data"]["notification_icon_color"] == "#607D8B"
+
+
+async def test_full_status_activity_omits_normal_solar_shade(hass, coord_factory) -> None:
+    from pytest_homeassistant.common import async_mock_service
+
+    from custom_components.home_rules.const import (
+        CONF_FULL_STATUS_NOTIFICATION_SERVICES,
+        CONF_SHADE_AFTERNOON_COVER_ENTITY_ID,
+        CONF_SHADE_MORNING_COVER_ENTITY_ID,
+        CONF_SHADE_ROOM_IN_USE_ENTITY_ID,
+        NOTIFICATION_TAG_TIMER,
+        ControlMode,
+    )
+
+    hass.states.async_set(
+        "sun.sun",
+        "above_horizon",
+        {"azimuth": 80, "elevation": 50, "rising": True},
+    )
+    hass.states.async_set("cover.verandah", "open", {"current_position": 100})
+    hass.states.async_set("cover.backyard", "open", {"current_position": 100})
+    hass.states.async_set("media_player.sun_room", "off")
+    hippo = async_mock_service(hass, "notify", "mobile_app_hippo16s")
+    async_mock_service(hass, "cover", "set_cover_position")
+    coordinator = await coord_factory(
+        options={
+            CONF_SHADE_MORNING_COVER_ENTITY_ID: "cover.verandah",
+            CONF_SHADE_AFTERNOON_COVER_ENTITY_ID: "cover.backyard",
+            CONF_SHADE_ROOM_IN_USE_ENTITY_ID: "media_player.sun_room",
+            CONF_FULL_STATUS_NOTIFICATION_SERVICES: ["notify.mobile_app_hippo16s"],
+        }
+    )
+    await coordinator.async_set_mode(ControlMode.AUTOMATIC)
+    coordinator.automatic_sun_shading = True
+
+    await coordinator.async_run_shade_evaluation("test")
+
+    full = [call for call in hippo if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_TIMER]
+    assert full == []
 
 
 async def test_live_activity_migrates_to_new_comfort_service(hass, coord_factory, virtual_climates) -> None:
@@ -697,12 +738,14 @@ async def test_timer_completion_stays_for_five_minutes_before_clear(
         call
         for call in calls
         if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_TIMER
-        and str(call.data.get("message", "")).startswith("Timer complete · Aircon off")
+        and str(call.data.get("message", "")).startswith("Aircon off")
     ]
     assert len(completed) == 1
     assert "actions" not in completed[0].data["data"]
-    assert "Room 25°C" in completed[0].data["message"]
+    assert "Warm 25°C" in completed[0].data["message"]
     assert "Battery unknown" in completed[0].data["message"]
+    assert "progress" not in completed[0].data["data"]
+    assert completed[0].data["data"]["notification_icon_color"] == "#607D8B"
     assert hass.states.get(climate.entity_id).state == HVACMode.OFF
 
     freezer.tick(timedelta(minutes=5))

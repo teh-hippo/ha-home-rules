@@ -46,6 +46,26 @@ async def test_legacy_modes_migrate(coord_factory, legacy_mode, policy) -> None:
     assert stored["controls"]["power_policy"] == policy
 
 
+async def test_shade_controls_persist_across_restart(coord_factory) -> None:
+    from custom_components.home_rules.const import CONF_SHADE_ENABLED
+
+    coordinator = await coord_factory()
+    await coordinator.async_set_control(CONF_SHADE_ENABLED, True)
+    await coordinator.async_set_shade_overlap(45)
+    coordinator._shade_morning_azimuth = 87.5
+    coordinator._shade_afternoon_azimuth = 298
+    coordinator._shade_manual_override_phase = "morning"
+    await coordinator._save_state()
+    await coordinator.async_shutdown()
+    await coordinator.async_initialize()
+
+    assert coordinator.automatic_sun_shading
+    assert coordinator.shade_overlap_minutes == 45
+    assert coordinator._shade_morning_azimuth == 87.5
+    assert coordinator._shade_afternoon_azimuth == 298
+    assert coordinator._shade_manual_override_phase == "morning"
+
+
 @pytest.mark.parametrize(("behaviour", "stop"), [("timer", False), ("ask", False), ("stop", True)])
 async def test_legacy_target_behaviour_migrates_to_independent_controls(coord_factory, behaviour, stop) -> None:
     from custom_components.home_rules.const import (

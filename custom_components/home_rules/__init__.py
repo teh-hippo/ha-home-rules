@@ -1,8 +1,10 @@
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
+from homeassistant.core import Event, EventStateChangedData, HomeAssistant, ServiceCall, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.typing import ConfigType
 
 from . import const as c
 from .config_flow import HomeRulesConfigFlow
@@ -49,6 +51,19 @@ _RETIRED_ENTITIES = (
     ("time", "pre_cooling_start"),
     ("time", "pre_cooling_finish"),
 )
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    async def apply_shade(_: ServiceCall) -> None:
+        entries = hass.config_entries.async_loaded_entries(c.DOMAIN)
+        if len(entries) != 1 or not isinstance(
+            coordinator := getattr(entries[0], "runtime_data", None), HomeRulesCoordinator
+        ):
+            raise HomeAssistantError("Home Rules is not loaded")
+        await coordinator.async_run_shade_evaluation("service")
+
+    hass.services.async_register(c.DOMAIN, c.SERVICE_APPLY_SHADE, apply_shade)
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
