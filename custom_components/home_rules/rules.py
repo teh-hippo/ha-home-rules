@@ -79,7 +79,7 @@ class HomeOutput(StrEnum):
 
 class ShadePhase(StrEnum):
     DISABLED = "disabled"
-    UNAVAILABLE = "unavailable"
+    UNAVAILABLE = "inputs_unavailable"
     OPEN = "open"
     MORNING = "morning"
     AFTERNOON_OVERLAP = "afternoon_overlap"

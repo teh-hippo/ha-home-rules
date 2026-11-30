@@ -247,4 +247,4 @@ async def test_apply_shade_service_reconciles_loaded_entry(hass, loaded_entry) -
     await hass.services.async_call("home_rules", "apply_shade", {}, blocking=True)
     await hass.async_block_till_done()
 
-    assert loaded_entry.runtime_data.data.shade_phase.value == "unavailable"
+    assert loaded_entry.runtime_data.data.shade_phase.value == "inputs_unavailable"
