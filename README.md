@@ -39,7 +39,9 @@ Switch to **Automatic** once you are happy with decisions and want the integrati
 
 **Automatic Sun Shading** is a separate opt-in switch (`switch.home_rules_automatic_sun_shading`).
 In options, the **Solar Shading** section selects the morning curtain, afternoon curtain, and optional in-use media player.
-Home Rules opens both curtains during civil dawn, closes the morning curtain when the configured Sun arc arrives, hands shading to the afternoon curtain after the configured overlap, then opens the afternoon curtain at the Evening Sun Arc.
+Choose the media player that remains active for the room's TV/output path, such as the soundbar or TV integration rather than an input device such as an Apple TV.
+Home Rules closes the morning curtain when the configured Sun arc arrives, hands shading to the afternoon curtain after the configured overlap, then stops changing the curtains at the Evening Sun Arc.
+Neutral, dawn, and evening phases leave curtain positions as-is; the morning curtain opens automatically only during the afternoon handoff.
 
 The **Morning Sun Arc** and **Afternoon Sun Arc** entities show the matching local time for today.
 Setting either time recalibrates the stored Sun direction using today's `sun.sun` geometry, so the displayed time changes naturally through the year.
@@ -50,8 +52,8 @@ The advanced azimuth and elevation are retained in entity diagnostics rather tha
 If the configured media player is not Off, an automatic curtain move is deferred.
 Home Rules listens for the player turning Off and reapplies the current shade state automatically.
 TV shutdown scripts can call `home_rules.apply_shade` explicitly when no state transition listener is available.
-Manual curtain changes are retained until the next Sun phase.
-The Home Comfort Live Activity only mentions curtains when a manual action is recommended, such as after a TV-related deferral or manual override; normal curtain state is not reported.
+Manual curtain changes, including remote-control changes while the room is active, are retained until the next Sun phase.
+The Home Comfort Live Activity only recommends an active shade-closing action; it does not recommend optional opening or any curtain action while the room is in use.
 
 **Automatic Power Use** is a separate selector (`select.home_rules_power_policy`):
 

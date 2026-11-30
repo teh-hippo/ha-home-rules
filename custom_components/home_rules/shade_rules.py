@@ -77,11 +77,11 @@ def shade(params: ShadeInput) -> ShadeResult:
         phase = ShadePhase.AFTERNOON
 
     positions = {
-        ShadePhase.OPEN: (100, 100, "Sun outside shade arc"),
-        ShadePhase.MORNING: (0, 100, "Morning sun on verandah glazing"),
+        ShadePhase.OPEN: (None, None, "Sun outside shade arc"),
+        ShadePhase.MORNING: (0, None, "Morning sun on verandah glazing"),
         ShadePhase.AFTERNOON_OVERLAP: (0, 0, "Afternoon hand-off overlap"),
         ShadePhase.AFTERNOON: (100, 0, "Afternoon sun on backyard glazing"),
-        ShadePhase.EVENING: (100, 100, "Evening sun below shade arc"),
+        ShadePhase.EVENING: (None, None, "Evening sun below shade arc"),
     }
     morning, afternoon, reason = positions[phase]
     return ShadeResult(phase, reason, morning, afternoon)

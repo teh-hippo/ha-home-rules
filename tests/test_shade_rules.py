@@ -21,25 +21,25 @@ def _input(**overrides: object) -> ShadeInput:
     return ShadeInput(**values)
 
 
-def test_dawn_keeps_both_curtains_open_before_morning_arc() -> None:
+def test_dawn_leaves_both_curtains_unchanged_before_morning_arc() -> None:
     result = shade(_input(sun_azimuth=100))
 
     assert result.phase is ShadePhase.OPEN
-    assert (result.morning_position, result.afternoon_position) == (100, 100)
+    assert (result.morning_position, result.afternoon_position) == (None, None)
 
 
 def test_morning_arc_closes_only_verandah_curtain() -> None:
     result = shade(_input(sun_azimuth=87))
 
     assert result.phase is ShadePhase.MORNING
-    assert (result.morning_position, result.afternoon_position) == (0, 100)
+    assert (result.morning_position, result.afternoon_position) == (0, None)
 
 
-def test_low_morning_sun_keeps_dawn_curtains_open() -> None:
+def test_low_morning_sun_leaves_dawn_curtains_unchanged() -> None:
     result = shade(_input(sun_azimuth=80, sun_elevation=10))
 
     assert result.phase is ShadePhase.OPEN
-    assert (result.morning_position, result.afternoon_position) == (100, 100)
+    assert (result.morning_position, result.afternoon_position) == (None, None)
 
 
 def test_afternoon_arc_closes_both_during_overlap() -> None:
@@ -56,11 +56,11 @@ def test_afternoon_overlap_opens_verandah_after_delay() -> None:
     assert (result.morning_position, result.afternoon_position) == (100, 0)
 
 
-def test_evening_arc_opens_backyard_curtain() -> None:
+def test_evening_arc_leaves_backyard_curtain_unchanged() -> None:
     result = shade(_input(sun_rising=False, sun_azimuth=265, afternoon_overlap_started_at=-800))
 
     assert result.phase is ShadePhase.EVENING
-    assert (result.morning_position, result.afternoon_position) == (100, 100)
+    assert (result.morning_position, result.afternoon_position) == (None, None)
 
 
 def test_night_closes_both_curtains() -> None:

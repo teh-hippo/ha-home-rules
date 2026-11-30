@@ -35,6 +35,8 @@ class ShadeController:
         self.recommended_result = self.last_result
         self.expected_positions: dict[str, tuple[int, float]] = {}
         self.write_in_progress = False
+        self.room_was_in_use_at_startup = False
+        self.initial_state_reconciled = False
         self.arc_time_cache: dict[date, dict[str, time]] = {}
         self._unsub: CALLBACK_TYPE | None = None
 
@@ -71,6 +73,7 @@ class ShadeController:
         }
 
     def subscribe(self) -> None:
+        self.room_was_in_use_at_startup = self.room_in_use()
         shade_entities = (
             [
                 entity_id
@@ -241,17 +244,37 @@ class ShadeController:
             elif result.phase not in (ShadePhase.AFTERNOON_OVERLAP, ShadePhase.AFTERNOON):
                 self.overlap_started_at = None
             self.recommended_result = result
+            has_targets = result.morning_position is not None or result.afternoon_position is not None
+            if (
+                enabled
+                and not self.initial_state_reconciled
+                and self.room_was_in_use_at_startup
+                and self.close_target_mismatched(result)
+            ):
+                self.manual_override_phase = result.phase.value
+            if enabled: self.initial_state_reconciled = True
             if self.manual_override_phase == result.phase.value:
                 result = ShadeResult(ShadePhase.MANUAL, "Manual curtain choice retained", None, None)
-            elif room_in_use and result.morning_position is not None:
+            elif room_in_use and has_targets:
                 result = ShadeResult(ShadePhase.DEFERRED, result.reason + "; room is in use", None, None)
         self.last_result = result
-        if result.morning_position is not None and self.coordinator.control_mode is c.ControlMode.AUTOMATIC:
+        if (result.morning_position is not None or result.afternoon_position is not None) and self.coordinator.control_mode is c.ControlMode.AUTOMATIC:
             await self.apply(result)
-        elif result.morning_position is not None and self.coordinator.control_mode is c.ControlMode.MONITOR:
+        elif (result.morning_position is not None or result.afternoon_position is not None) and self.coordinator.control_mode is c.ControlMode.MONITOR:
             c.LOGGER.info("MONITOR: would apply shade state %s", result.phase.value)
         self.last_result = result
         return result
+
+    def close_target_mismatched(self, result: ShadeResult) -> bool:
+        return any(
+            target == 0
+            and (current := self.cover_position(entity_id)) is not None
+            and abs(current - target) >= 1
+            for entity_id, target in (
+                (self.morning_cover_entity_id, result.morning_position),
+                (self.afternoon_cover_entity_id, result.afternoon_position),
+            )
+        )
 
     def _shade_input(
         self,
@@ -300,20 +323,24 @@ class ShadeController:
         if entity_id in (self.morning_cover_entity_id, self.afternoon_cover_entity_id):
             expected = self.expected_positions.get(entity_id)
             if expected is not None and dt_util.utcnow().timestamp() < expected[1]:
-                if self.cover_position(entity_id) == expected[0]:
+                position = self.cover_position(entity_id)
+                if position == expected[0]:
                     self.expected_positions.pop(entity_id, None)
-                return
-            if not self.write_in_progress and not self.room_in_use():
-                self.manual_override_phase = self.last_result.phase.value
-        elif entity_id == self.room_in_use_entity_id and self.room_in_use():
-            self.manual_override_phase = None
+                    return
+                if self.write_in_progress or str(new.state).lower() in {"opening", "closing"}:
+                    return
+                self.expected_positions.pop(entity_id, None)
+            elif expected is not None:
+                self.expected_positions.pop(entity_id, None)
+            if not self.write_in_progress:
+                self.manual_override_phase = self.recommended_result.phase.value
         task = self.coordinator.hass.async_create_task(
             self.run_evaluation(f"state:{entity_id}"), f"home_rules shade {entity_id}"
         )
         self.coordinator._climate_tasks.add(task); task.add_done_callback(self.coordinator._climate_tasks.discard)
 
     def recommendation(self) -> str | None:
-        if self.last_result.phase not in (ShadePhase.MANUAL, ShadePhase.DEFERRED):
+        if self.room_in_use() or self.last_result.phase not in (ShadePhase.MANUAL, ShadePhase.DEFERRED):
             return None
         result = self.recommended_result
         desired = (
@@ -321,16 +348,14 @@ class ShadeController:
             (self.afternoon_cover_entity_id, result.afternoon_position),
         )
         if all(
-            target is None or (current := self.cover_position(entity_id)) is not None and abs(current - target) < 1
+            target != 0 or (current := self.cover_position(entity_id)) is not None and abs(current - target) < 1
             for entity_id, target in desired
         ):
             return None
         action = {
             ShadePhase.NIGHT: "Close both curtains",
-            ShadePhase.OPEN: "Open both curtains",
             ShadePhase.MORNING: "Close the verandah curtain",
             ShadePhase.AFTERNOON_OVERLAP: "Close both curtains",
             ShadePhase.AFTERNOON: "Close the backyard curtain",
-            ShadePhase.EVENING: "Open the backyard curtain",
         }.get(result.phase)
         return f"Recommend: {action}" if action else None

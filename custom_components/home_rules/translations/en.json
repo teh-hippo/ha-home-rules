@@ -69,7 +69,7 @@
           "solar_shading": "Solar Shading",
           "morning_cover_entity_id": "Morning curtain",
           "afternoon_cover_entity_id": "Afternoon curtain",
-          "room_in_use_entity_id": "Room in-use media player (optional)"
+          "room_in_use_entity_id": "Room in-use TV/output media player (optional)"
         }
       }
     }

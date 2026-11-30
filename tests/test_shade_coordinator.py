@@ -76,6 +76,7 @@ async def test_active_room_defers_shade_action(hass, coord_factory) -> None:
 
     assert calls == []
     assert coordinator.shade_phase.value == "deferred"
+    assert coordinator._shade.recommendation() is None
 
 
 async def test_deferred_shade_live_activity_clears_when_covers_match(hass, coord_factory) -> None:
@@ -93,9 +94,10 @@ async def test_deferred_shade_live_activity_clears_when_covers_match(hass, coord
     hass.states.async_set(
         "sun.sun",
         "below_horizon",
-        {"azimuth": 120, "elevation": -20, "rising": True},
+        {"azimuth": 120, "elevation": -20, "rising": False},
     )
-    hass.states.async_set("media_player.sun_room", "playing")
+    await hass.async_block_till_done()
+    coordinator._shade.manual_override_phase = "night"
 
     await coordinator.async_run_shade_evaluation("test")
     assert any("Recommend: Close both curtains" in call.data["message"] for call in notifications)
@@ -111,7 +113,39 @@ async def test_deferred_shade_live_activity_clears_when_covers_match(hass, coord
     ]
 
 
-async def test_civil_dawn_keeps_open_curtains_before_sunrise(hass, coord_factory, freezer) -> None:
+async def test_room_in_use_suppresses_shade_live_activity(hass, coord_factory) -> None:
+    from pytest_homeassistant.common import async_mock_service
+
+    from custom_components.home_rules.const import CONF_FULL_STATUS_NOTIFICATION_SERVICES
+
+    coordinator = await _automatic_shade(
+        hass,
+        coord_factory,
+        **{CONF_FULL_STATUS_NOTIFICATION_SERVICES: "notify.hippo"},
+    )
+    notifications = async_mock_service(hass, "notify", "hippo")
+    async_mock_service(hass, "cover", "set_cover_position")
+    hass.states.async_set(
+        "sun.sun",
+        "below_horizon",
+        {"azimuth": 120, "elevation": -20, "rising": False},
+    )
+    await hass.async_block_till_done()
+    coordinator._shade.manual_override_phase = "night"
+    await coordinator.async_run_shade_evaluation("test")
+    assert any("Recommend: Close both curtains" in call.data["message"] for call in notifications)
+
+    notifications.clear()
+    hass.states.async_set("media_player.sun_room", "playing")
+    await hass.async_block_till_done()
+
+    assert coordinator._shade.recommendation() is None
+    assert [call.data for call in notifications] == [
+        {"message": "clear_notification", "data": {"tag": "home_rules_aircon_timer"}}
+    ]
+
+
+async def test_civil_dawn_leaves_curtains_as_is_before_sunrise(hass, coord_factory, freezer) -> None:
     from pytest_homeassistant.common import async_mock_service
 
     hass.config.latitude = -33.8688
@@ -131,15 +165,33 @@ async def test_civil_dawn_keeps_open_curtains_before_sunrise(hass, coord_factory
     coordinator._shade.overlap_started_at = dt_util.utcnow().timestamp() - coordinator.shade_overlap_minutes * 60
     hass.states.async_set("cover.backyard", "closed", {"current_position": 0})
     await hass.async_block_till_done()
+    coordinator._shade.manual_override_phase = None
     calls.clear()
 
     await coordinator.async_run_shade_evaluation("test")
 
-    assert [call.data for call in calls] == [
-        {"entity_id": "cover.verandah", "position": 100},
-        {"entity_id": "cover.backyard", "position": 100},
-    ]
+    assert calls == []
     assert coordinator.shade_phase.value == "open"
+
+
+async def test_neutral_manual_closure_has_no_opening_recommendation(hass, coord_factory) -> None:
+    from pytest_homeassistant.common import async_mock_service
+
+    coordinator = await _automatic_shade(hass, coord_factory)
+    calls = async_mock_service(hass, "cover", "set_cover_position")
+    hass.states.async_set(
+        "sun.sun",
+        "above_horizon",
+        {"azimuth": 100, "elevation": 50, "rising": True},
+    )
+    await hass.async_block_till_done()
+    hass.states.async_set("cover.verandah", "closed", {"current_position": 0})
+    await hass.async_block_till_done()
+
+    assert coordinator._shade.manual_override_phase == "open"
+    assert coordinator.shade_phase.value == "manual"
+    assert coordinator._shade.recommendation() is None
+    assert calls == []
 
 
 async def test_afternoon_handoff_opens_morning_cover_after_overlap(hass, coord_factory) -> None:
@@ -155,6 +207,7 @@ async def test_afternoon_handoff_opens_morning_cover_after_overlap(hass, coord_f
     hass.states.async_set("cover.verandah", "closed", {"current_position": 0})
     coordinator._shade.overlap_started_at = dt_util.utcnow().timestamp() - coordinator.shade_overlap_minutes * 60
     await hass.async_block_till_done()
+    coordinator._shade.manual_override_phase = None
     calls.clear()
 
     await coordinator.async_run_shade_evaluation("test")
@@ -166,7 +219,7 @@ async def test_afternoon_handoff_opens_morning_cover_after_overlap(hass, coord_f
     assert coordinator.shade_phase.value == "afternoon"
 
 
-async def test_evening_arc_opens_afternoon_cover(hass, coord_factory) -> None:
+async def test_evening_arc_leaves_curtains_as_is(hass, coord_factory) -> None:
     from pytest_homeassistant.common import async_mock_service
 
     coordinator = await _automatic_shade(hass, coord_factory)
@@ -179,16 +232,16 @@ async def test_evening_arc_opens_afternoon_cover(hass, coord_factory) -> None:
     hass.states.async_set("cover.verandah", "open", {"current_position": 100})
     hass.states.async_set("cover.backyard", "closed", {"current_position": 0})
     await hass.async_block_till_done()
+    coordinator._shade.manual_override_phase = None
     calls.clear()
 
     await coordinator.async_run_shade_evaluation("test")
 
-    assert [call.data for call in calls] == [
-        {"entity_id": "cover.backyard", "position": 100},
-    ]
+    assert calls == []
     assert coordinator.shade_phase.value == "evening"
     hass.states.async_set("cover.backyard", "open", {"current_position": 100})
     await hass.async_block_till_done()
+    coordinator._shade.manual_override_phase = None
     calls.clear()
 
     await coordinator.async_run_shade_evaluation("test")
@@ -222,6 +275,80 @@ async def test_manual_cover_change_is_retained_as_phase_override(hass, coord_fac
     assert coordinator._shade.manual_override_phase == "morning"
     assert calls == []
     assert coordinator._shade.recommendation() == "Recommend: Close the verandah curtain"
+
+
+async def test_manual_cover_change_is_retained_while_room_is_in_use(hass, coord_factory) -> None:
+    from pytest_homeassistant.common import async_mock_service
+
+    coordinator = await _automatic_shade(hass, coord_factory)
+    calls = async_mock_service(hass, "cover", "set_cover_position")
+    await coordinator.async_run_shade_evaluation("test")
+    calls.clear()
+    hass.states.async_set(
+        "cover.verandah",
+        "closed",
+        {"current_position": 0, "friendly_name": "Verandah"},
+    )
+    await hass.async_block_till_done()
+    hass.states.async_set("media_player.sun_room", "playing")
+    await hass.async_block_till_done()
+    hass.states.async_set(
+        "cover.verandah",
+        "open",
+        {"current_position": 100, "friendly_name": "Verandah"},
+    )
+    await hass.async_block_till_done()
+
+    assert coordinator._shade.manual_override_phase == "morning"
+    assert coordinator._shade.recommendation() is None
+
+    hass.states.async_set("media_player.sun_room", "off")
+    await hass.async_block_till_done()
+
+    assert coordinator._shade.manual_override_phase == "morning"
+    assert calls == []
+
+
+async def test_conflicting_final_cover_position_overrides_pending_write(hass, coord_factory) -> None:
+    from pytest_homeassistant.common import async_mock_service
+
+    coordinator = await _automatic_shade(hass, coord_factory)
+    calls = async_mock_service(hass, "cover", "set_cover_position")
+    await coordinator.async_run_shade_evaluation("test")
+    calls.clear()
+
+    hass.states.async_set(
+        "cover.verandah",
+        "closing",
+        {"current_position": 50, "friendly_name": "Verandah"},
+    )
+    hass.states.async_set(
+        "cover.verandah",
+        "open",
+        {"current_position": 100, "friendly_name": "Verandah"},
+    )
+    await hass.async_block_till_done()
+
+    assert coordinator._shade.manual_override_phase == "morning"
+    assert calls == []
+
+
+async def test_first_active_room_evaluation_preserves_cover_mismatch(hass, coord_factory) -> None:
+    from pytest_homeassistant.common import async_mock_service
+
+    from custom_components.home_rules.const import ControlMode
+
+    _set_shade_states(hass, tv="playing")
+    coordinator = await coord_factory(options=_shade_options())
+    coordinator.control_mode = ControlMode.AUTOMATIC
+    coordinator.automatic_sun_shading = True
+    calls = async_mock_service(hass, "cover", "set_cover_position")
+
+    await coordinator.async_run_shade_evaluation("test")
+
+    assert coordinator._shade.manual_override_phase == "morning"
+    assert coordinator.shade_phase.value == "manual"
+    assert calls == []
 
 
 async def test_shade_arc_time_recalculates_current_day(hass, coord_factory, freezer) -> None:
