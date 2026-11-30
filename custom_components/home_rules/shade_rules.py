@@ -12,6 +12,7 @@ class ShadePhase(StrEnum):
     MORNING = "morning"
     AFTERNOON_OVERLAP = "afternoon_overlap"
     AFTERNOON = "afternoon"
+    EVENING = "evening"
     NIGHT = "night"
     DEFERRED = "deferred"
     MANUAL = "manual"
@@ -26,6 +27,7 @@ class ShadeInput:
     sun_elevation: float | None
     morning_azimuth: float
     afternoon_azimuth: float
+    evening_azimuth: float
     minimum_morning_elevation: float
     now: float
     overlap_minutes: float
@@ -64,6 +66,8 @@ def shade(params: ShadeInput) -> ShadeResult:
         )
     elif params.sun_azimuth > params.afternoon_azimuth:
         phase = ShadePhase.MORNING
+    elif params.sun_azimuth <= params.evening_azimuth:
+        phase = ShadePhase.EVENING
     elif (
         params.afternoon_overlap_started_at is None
         or params.now - params.afternoon_overlap_started_at < params.overlap_minutes * 60
@@ -77,6 +81,7 @@ def shade(params: ShadeInput) -> ShadeResult:
         ShadePhase.MORNING: (0, 100, "Morning sun on verandah glazing"),
         ShadePhase.AFTERNOON_OVERLAP: (0, 0, "Afternoon hand-off overlap"),
         ShadePhase.AFTERNOON: (100, 0, "Afternoon sun on backyard glazing"),
+        ShadePhase.EVENING: (100, 100, "Evening sun below shade arc"),
     }
     morning, afternoon, reason = positions[phase]
     return ShadeResult(phase, reason, morning, afternoon)

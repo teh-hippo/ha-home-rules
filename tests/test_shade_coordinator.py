@@ -95,6 +95,7 @@ async def test_civil_dawn_keeps_open_curtains_before_sunrise(hass, coord_factory
         {"azimuth": 120, "elevation": -1, "rising": True},
     )
     hass.states.async_set("cover.verandah", "closed", {"current_position": 0})
+    coordinator._shade.overlap_started_at = dt_util.utcnow().timestamp() - coordinator.shade_overlap_minutes * 60
     hass.states.async_set("cover.backyard", "closed", {"current_position": 0})
     await hass.async_block_till_done()
     calls.clear()
@@ -130,6 +131,37 @@ async def test_afternoon_handoff_opens_morning_cover_after_overlap(hass, coord_f
         {"entity_id": "cover.backyard", "position": 0},
     ]
     assert coordinator.shade_phase.value == "afternoon"
+
+
+async def test_evening_arc_opens_afternoon_cover(hass, coord_factory) -> None:
+    from pytest_homeassistant.common import async_mock_service
+
+    coordinator = await _automatic_shade(hass, coord_factory)
+    calls = async_mock_service(hass, "cover", "set_cover_position")
+    hass.states.async_set(
+        "sun.sun",
+        "above_horizon",
+        {"azimuth": 264, "elevation": 20, "rising": False},
+    )
+    hass.states.async_set("cover.verandah", "open", {"current_position": 100})
+    hass.states.async_set("cover.backyard", "closed", {"current_position": 0})
+    await hass.async_block_till_done()
+    calls.clear()
+
+    await coordinator.async_run_shade_evaluation("test")
+
+    assert [call.data for call in calls] == [
+        {"entity_id": "cover.backyard", "position": 100},
+    ]
+    assert coordinator.shade_phase.value == "evening"
+    hass.states.async_set("cover.backyard", "open", {"current_position": 100})
+    await hass.async_block_till_done()
+    calls.clear()
+
+    await coordinator.async_run_shade_evaluation("test")
+
+    assert calls == []
+    assert coordinator.shade_phase.value == "evening"
 
 
 async def test_manual_cover_change_is_retained_as_phase_override(hass, coord_factory) -> None:
@@ -170,11 +202,13 @@ async def test_shade_arc_time_recalculates_current_day(hass, coord_factory, free
 
     morning = coordinator.shade_arc_time("morning")
     afternoon = coordinator.shade_arc_time("afternoon")
+    evening = coordinator.shade_arc_time("evening")
     await coordinator.async_set_shade_arc_time("morning", time(10, 0))
     recalibrated = coordinator.shade_arc_time("morning")
 
     assert time(9, 25) <= morning <= time(9, 35)
     assert time(13, 25) <= afternoon <= time(13, 40)
+    assert time(16, 45) <= evening <= time(17, 15)
     assert recalibrated == time(10, 0)
     assert coordinator.shade_arc_attributes("morning")["sun_azimuth"] < 87
 

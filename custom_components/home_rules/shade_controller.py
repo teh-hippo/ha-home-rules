@@ -27,6 +27,7 @@ class ShadeController:
         self.morning_azimuth = c.DEFAULT_SHADE_MORNING_AZIMUTH
         self.minimum_morning_elevation = c.DEFAULT_SHADE_MORNING_ELEVATION
         self.afternoon_azimuth = c.DEFAULT_SHADE_AFTERNOON_AZIMUTH
+        self.evening_azimuth = c.DEFAULT_SHADE_EVENING_AZIMUTH
         self.overlap_minutes = c.DEFAULT_SHADE_OVERLAP_MINUTES
         self.overlap_started_at: float | None = None
         self.manual_override_phase: str | None = None
@@ -53,6 +54,7 @@ class ShadeController:
         self.morning_azimuth = float(stored.get(c.CONF_SHADE_MORNING_AZIMUTH, c.DEFAULT_SHADE_MORNING_AZIMUTH))
         self.minimum_morning_elevation = float(stored.get("minimum_morning_elevation", c.DEFAULT_SHADE_MORNING_ELEVATION))
         self.afternoon_azimuth = float(stored.get(c.CONF_SHADE_AFTERNOON_AZIMUTH, c.DEFAULT_SHADE_AFTERNOON_AZIMUTH))
+        self.evening_azimuth = float(stored.get(c.CONF_SHADE_EVENING_AZIMUTH, c.DEFAULT_SHADE_EVENING_AZIMUTH))
         self.overlap_minutes = float(stored.get(c.CONF_SHADE_OVERLAP_MINUTES, c.DEFAULT_SHADE_OVERLAP_MINUTES))
         self.overlap_started_at = stored.get("overlap_started_at")
         self.manual_override_phase = stored.get("manual_override_phase")
@@ -61,6 +63,7 @@ class ShadeController:
         return {
             c.CONF_SHADE_MORNING_AZIMUTH: self.morning_azimuth,
             c.CONF_SHADE_AFTERNOON_AZIMUTH: self.afternoon_azimuth,
+            c.CONF_SHADE_EVENING_AZIMUTH: self.evening_azimuth,
             c.CONF_SHADE_OVERLAP_MINUTES: self.overlap_minutes,
             "minimum_morning_elevation": self.minimum_morning_elevation,
             "overlap_started_at": self.overlap_started_at,
@@ -115,6 +118,7 @@ class ShadeController:
         for key, target, morning in (
             ("morning", self.morning_azimuth, True),
             ("afternoon", self.afternoon_azimuth, False),
+            ("evening", self.evening_azimuth, False),
         ):
             candidates: list[tuple[float, datetime]] = []
             for minute in range(24 * 60):
@@ -126,7 +130,8 @@ class ShadeController:
                 candidates.append((distance, point))
             if candidates: results[key] = min(candidates, key=lambda item: item[0])[1].time().replace(tzinfo=None)
             elif key == "morning": results[key] = time(9, 30)
-            else: results[key] = time(14, 0)
+            elif key == "afternoon": results[key] = time(14, 0)
+            else: results[key] = time(17, 0)
         self.arc_time_cache[today] = results
         return results
 
@@ -137,7 +142,7 @@ class ShadeController:
 
         local_now = dt_util.now()
         point = datetime.combine(local_now.date(), self.arc_time(key), tzinfo=local_now.tzinfo)
-        target = self.morning_azimuth if key == "morning" else self.afternoon_azimuth
+        target = {"morning": self.morning_azimuth, "afternoon": self.afternoon_azimuth, "evening": self.evening_azimuth}[key]
         return {
             "sun_azimuth": round(target, 2),
             "sun_elevation": round(elevation(get_astral_observer(self.coordinator.hass), point), 2),
@@ -151,6 +156,8 @@ class ShadeController:
         point = datetime.combine(now.date(), value, tzinfo=now.tzinfo)
         observer = get_astral_observer(self.coordinator.hass)
         solar_noon = dt_util.as_local(noon(observer, now.date()))
+        if key not in {"morning", "afternoon", "evening"}:
+            raise ValueError(f"unknown shade arc: {key}")
         if elevation(observer, point) <= 0 or (point <= solar_noon) is not (key == "morning"):
             raise ServiceValidationError(
                 translation_domain=c.DOMAIN,
@@ -158,8 +165,12 @@ class ShadeController:
             )
         target = float(azimuth(observer, point))
         if key == "morning": self.morning_azimuth = target
-        elif key == "afternoon": self.afternoon_azimuth = target
-        else: raise ValueError(f"unknown shade arc: {key}")
+        elif key == "afternoon":
+            if target <= self.evening_azimuth: raise ServiceValidationError(translation_domain=c.DOMAIN, translation_key="invalid_sun_arc")
+            self.afternoon_azimuth = target
+        else:
+            if target >= self.afternoon_azimuth: raise ServiceValidationError(translation_domain=c.DOMAIN, translation_key="invalid_sun_arc")
+            self.evening_azimuth = target
         self.arc_time_cache.clear()
         await self.coordinator._save_state()
         self.coordinator.async_update_listeners()
@@ -260,6 +271,7 @@ class ShadeController:
             sun_elevation=sun_elevation,
             morning_azimuth=self.morning_azimuth,
             afternoon_azimuth=self.afternoon_azimuth,
+            evening_azimuth=self.evening_azimuth,
             minimum_morning_elevation=self.minimum_morning_elevation,
             now=dt_util.utcnow().timestamp() if now is None else now,
             overlap_minutes=self.overlap_minutes,
@@ -310,5 +322,6 @@ class ShadeController:
             ShadePhase.MORNING: "Close the verandah curtain",
             ShadePhase.AFTERNOON_OVERLAP: "Close both curtains",
             ShadePhase.AFTERNOON: "Close the backyard curtain",
+            ShadePhase.EVENING: "Open the backyard curtain",
         }.get(result.phase)
         return f"Recommend: {action}" if action else None

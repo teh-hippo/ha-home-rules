@@ -194,6 +194,9 @@
       },
       "afternoon_sun_arc": {
         "name": "Afternoon Sun Arc"
+      },
+      "evening_sun_arc": {
+        "name": "Evening Sun Arc"
       }
     }
   },
@@ -202,7 +205,7 @@
       "message": "Temperature must be between 16 and 32°C."
     },
     "invalid_sun_arc": {
-      "message": "Morning arcs must be before solar noon and afternoon arcs after it, while the sun is above the horizon."
+      "message": "Morning arcs must be before solar noon and afternoon/evening arcs after it, while the sun is above the horizon and in arc order."
     },
     "invalid_shade_overlap": {
       "message": "Shade overlap must be between 0 and 120 minutes."

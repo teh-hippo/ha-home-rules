@@ -39,12 +39,13 @@ Switch to **Automatic** once you are happy with decisions and want the integrati
 
 **Automatic Sun Shading** is a separate opt-in switch (`switch.home_rules_automatic_sun_shading`).
 In options, the **Solar Shading** section selects the morning curtain, afternoon curtain, and optional in-use media player.
-Home Rules opens both curtains during civil dawn, closes the morning curtain when the configured Sun arc arrives, then hands shading to the afternoon curtain after the configured overlap.
+Home Rules opens both curtains during civil dawn, closes the morning curtain when the configured Sun arc arrives, hands shading to the afternoon curtain after the configured overlap, then opens the afternoon curtain at the Evening Sun Arc.
 
 The **Morning Sun Arc** and **Afternoon Sun Arc** entities show the matching local time for today.
 Setting either time recalibrates the stored Sun direction using today's `sun.sun` geometry, so the displayed time changes naturally through the year.
 The advanced azimuth and elevation are retained in entity diagnostics rather than exposed as the primary controls.
 **Afternoon Shade Overlap** controls how long both curtains stay closed during the hand-off.
+**Evening Sun Arc** controls when the afternoon curtain opens again; it defaults to today's Sun geometry at approximately 17:00.
 
 If the configured media player is not Off, an automatic curtain move is deferred.
 Home Rules listens for the player turning Off and reapplies the current shade state automatically.

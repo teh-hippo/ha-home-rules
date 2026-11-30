@@ -84,6 +84,9 @@
       },
       "afternoon_sun_arc": {
         "default": "mdi:weather-sunset-down"
+      },
+      "evening_sun_arc": {
+        "default": "mdi:curtains"
       }
     }
   }

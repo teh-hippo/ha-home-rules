@@ -30,6 +30,7 @@ async def test_entities_register_on_setup(hass, loaded_entry) -> None:
         "number.home_rules_afternoon_shade_overlap",
         "time.home_rules_morning_sun_arc",
         "time.home_rules_afternoon_sun_arc",
+        "time.home_rules_evening_sun_arc",
     ]
 
     for entity_id in entity_ids:

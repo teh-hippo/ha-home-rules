@@ -54,6 +54,7 @@ async def test_shade_controls_persist_across_restart(coord_factory) -> None:
     await coordinator.async_set_shade_overlap(45)
     coordinator._shade.morning_azimuth = 87.5
     coordinator._shade.afternoon_azimuth = 298
+    coordinator._shade.evening_azimuth = 264
     coordinator._shade.manual_override_phase = "morning"
     await coordinator._save_state()
     await coordinator.async_shutdown()
@@ -63,6 +64,7 @@ async def test_shade_controls_persist_across_restart(coord_factory) -> None:
     assert coordinator.shade_overlap_minutes == 45
     assert coordinator._shade.morning_azimuth == 87.5
     assert coordinator._shade.afternoon_azimuth == 298
+    assert coordinator._shade.evening_azimuth == 264
     assert coordinator._shade.manual_override_phase == "morning"
 
 

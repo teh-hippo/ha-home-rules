@@ -12,6 +12,7 @@ def _input(**overrides: object) -> ShadeInput:
         "sun_elevation": 50.0,
         "morning_azimuth": 87.0,
         "afternoon_azimuth": 300.0,
+        "evening_azimuth": 265.0,
         "minimum_morning_elevation": 20.0,
         "now": 1_000.0,
         "overlap_minutes": 30.0,
@@ -53,6 +54,13 @@ def test_afternoon_overlap_opens_verandah_after_delay() -> None:
 
     assert result.phase is ShadePhase.AFTERNOON
     assert (result.morning_position, result.afternoon_position) == (100, 0)
+
+
+def test_evening_arc_opens_backyard_curtain() -> None:
+    result = shade(_input(sun_rising=False, sun_azimuth=265, afternoon_overlap_started_at=-800))
+
+    assert result.phase is ShadePhase.EVENING
+    assert (result.morning_position, result.afternoon_position) == (100, 100)
 
 
 def test_night_closes_both_curtains() -> None:

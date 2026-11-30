@@ -179,6 +179,7 @@ class ShadeTimeDescription(TimeEntityDescription):
 SHADE_TIMES = (
     ShadeTimeDescription(key="morning_sun_arc", translation_key="morning_sun_arc", entity_category=_CONF, arc_key="morning"),
     ShadeTimeDescription(key="afternoon_sun_arc", translation_key="afternoon_sun_arc", entity_category=_CONF, arc_key="afternoon"),
+    ShadeTimeDescription(key="evening_sun_arc", translation_key="evening_sun_arc", entity_category=_CONF, arc_key="evening"),
 )
 
 
