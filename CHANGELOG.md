@@ -1,6 +1,14 @@
 # CHANGELOG
 
 
+## v4.12.2 (2026-11-30)
+
+### Bug Fixes
+
+- Register config-entry setup schema
+  ([`020827d`](https://github.com/teh-hippo/ha-home-rules/commit/020827dd8ad4282db77d2edfeb8590fbd05c1298))
+
+
 ## v4.12.1 (2026-11-30)
 
 ### Bug Fixes
