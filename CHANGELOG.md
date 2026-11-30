@@ -1,6 +1,19 @@
 # CHANGELOG
 
 
+## v4.12.0 (2026-11-30)
+
+### Chores
+
+- **deps**: Lock file maintenance
+  ([`e45c9bf`](https://github.com/teh-hippo/ha-home-rules/commit/e45c9bf1735614e745c889dd020c87f27e30b8a3))
+
+### Features
+
+- Add solar shading decisions
+  ([`3c5798a`](https://github.com/teh-hippo/ha-home-rules/commit/3c5798a4049bffeccac10d7417b7cf7c0edf3059))
+
+
 ## v4.11.0 (2026-11-29)
 
 ### Bug Fixes
