@@ -1,6 +1,14 @@
 # CHANGELOG
 
 
+## v4.12.5 (2026-11-30)
+
+### Bug Fixes
+
+- Open afternoon shading at evening arc
+  ([`9aefb03`](https://github.com/teh-hippo/ha-home-rules/commit/9aefb0307f1a67659ad1034f86b68141727fb831))
+
+
 ## v4.12.4 (2026-11-30)
 
 ### Bug Fixes
