@@ -1,6 +1,14 @@
 # CHANGELOG
 
 
+## v4.12.1 (2026-11-30)
+
+### Bug Fixes
+
+- Avoid reserved shade phase state
+  ([`6724f4b`](https://github.com/teh-hippo/ha-home-rules/commit/6724f4bf6e485c9d7da4bd8552d655d546ee3529))
+
+
 ## v4.12.0 (2026-11-30)
 
 ### Chores
