@@ -136,7 +136,7 @@ Approving starts the best-fit mode for the configured manual timer; Dry is used 
 Ignoring the prompt suppresses repeats until the house leaves and re-enters the eligible state.
 Occupancy changes trigger an immediate evaluation, rather than waiting for the next poll.
 An arrival prompt waits for one continuous minute and uses the configured comfort notification service.
-Hot-house prompts without an attributable arrival and timer Live Activities use the configured family/comfort service; diagnostic notifications remain separate.
+Hot-house prompts without an attributable arrival and timer Live Activities use the configured family/comfort service.  Routine mode-change diagnostics are not sent as notifications.
 
 With **Only Cool When Home** enabled, Home Rules may end a manual run early after a confirmed departure if there is live solar, no grid import, and the battery is measurably charging below the configured full threshold.
 An already-away manual start is still honoured.  Missing readings do not trigger this early stop.

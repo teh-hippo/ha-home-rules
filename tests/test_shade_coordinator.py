@@ -119,7 +119,7 @@ async def test_afternoon_handoff_opens_morning_cover_after_overlap(hass, coord_f
         {"azimuth": 299, "elevation": 50, "rising": False},
     )
     hass.states.async_set("cover.verandah", "closed", {"current_position": 0})
-    coordinator._shade_overlap_started_at = dt_util.utcnow().timestamp() - coordinator.shade_overlap_minutes * 60
+    coordinator._shade.overlap_started_at = dt_util.utcnow().timestamp() - coordinator.shade_overlap_minutes * 60
     await hass.async_block_till_done()
     calls.clear()
 
@@ -139,14 +139,14 @@ async def test_manual_cover_change_is_retained_as_phase_override(hass, coord_fac
     calls = async_mock_service(hass, "cover", "set_cover_position")
     await coordinator.async_run_shade_evaluation("test")
     calls.clear()
-    coordinator._shade_write_in_progress = True
+    coordinator._shade.write_in_progress = True
     hass.states.async_set(
         "cover.verandah",
         "closed",
         {"current_position": 0, "friendly_name": "Verandah"},
     )
     await hass.async_block_till_done()
-    coordinator._shade_write_in_progress = False
+    coordinator._shade.write_in_progress = False
     hass.states.async_set(
         "cover.verandah",
         "open",
@@ -154,9 +154,9 @@ async def test_manual_cover_change_is_retained_as_phase_override(hass, coord_fac
     )
     await hass.async_block_till_done()
 
-    assert coordinator._shade_manual_override_phase == "morning"
+    assert coordinator._shade.manual_override_phase == "morning"
     assert calls == []
-    assert coordinator._shade_activity_recommendation() == "Recommend: Close the verandah curtain"
+    assert coordinator._shade.recommendation() == "Recommend: Close the verandah curtain"
 
 
 async def test_shade_arc_time_recalculates_current_day(hass, coord_factory, freezer) -> None:

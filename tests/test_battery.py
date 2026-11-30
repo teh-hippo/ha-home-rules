@@ -34,7 +34,7 @@ async def test_battery_discharge_reported_separately_from_grid(coord_factory, ha
     coordinator = await coord_factory(
         options={CONF_BATTERY_POWER_ENTITY_ID: "sensor.batt", "battery_discharge_tolerance": 50}
     )
-    home, _ = coordinator._build_home_input()
+    home, _ = coordinator._inputs.build()
     assert home.grid_usage == 0.0 and home.battery_discharge == 1000.0
 
 

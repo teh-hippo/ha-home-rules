@@ -52,18 +52,18 @@ async def test_shade_controls_persist_across_restart(coord_factory) -> None:
     coordinator = await coord_factory()
     await coordinator.async_set_control(CONF_SHADE_ENABLED, True)
     await coordinator.async_set_shade_overlap(45)
-    coordinator._shade_morning_azimuth = 87.5
-    coordinator._shade_afternoon_azimuth = 298
-    coordinator._shade_manual_override_phase = "morning"
+    coordinator._shade.morning_azimuth = 87.5
+    coordinator._shade.afternoon_azimuth = 298
+    coordinator._shade.manual_override_phase = "morning"
     await coordinator._save_state()
     await coordinator.async_shutdown()
     await coordinator.async_initialize()
 
     assert coordinator.automatic_sun_shading
     assert coordinator.shade_overlap_minutes == 45
-    assert coordinator._shade_morning_azimuth == 87.5
-    assert coordinator._shade_afternoon_azimuth == 298
-    assert coordinator._shade_manual_override_phase == "morning"
+    assert coordinator._shade.morning_azimuth == 87.5
+    assert coordinator._shade.afternoon_azimuth == 298
+    assert coordinator._shade.manual_override_phase == "morning"
 
 
 @pytest.mark.parametrize(("behaviour", "stop"), [("timer", False), ("ask", False), ("stop", True)])

@@ -149,7 +149,7 @@ async def test_forecast_checks_sufficient_recovery_within_run_on_allowance(
     freezer.move_to("2026-11-27 16:00:00+00:00")
     coordinator = await coord_factory(options={CONF_SOLAR_RECOVERY_FORECAST_CONFIG_ENTRY_ID: "forecast-entry"})
 
-    result = await coordinator._solar_forecast_recovery(coordinator.parameters, mode)
+    result = await coordinator._inputs.solar_forecast_recovery(coordinator.parameters, mode)
 
     assert result is expected
     assert calls == [

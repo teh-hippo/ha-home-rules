@@ -5,7 +5,7 @@ import asyncio
 import pytest
 
 
-async def test_notifications_fire_once_on_mode_change(hass, coord_factory) -> None:
+async def test_diagnostic_mode_changes_are_not_notified(hass, coord_factory) -> None:
     from pytest_homeassistant.common import async_mock_service
 
     from custom_components.home_rules.const import CONF_NOTIFICATION_SERVICE
@@ -14,10 +14,9 @@ async def test_notifications_fire_once_on_mode_change(hass, coord_factory) -> No
     coordinator = await coord_factory(options={CONF_NOTIFICATION_SERVICE: "notify.mobile_app_test"})
     await coordinator.async_run_evaluation("manual")
 
-    assert len(calls) == 1
-    assert calls[0].data["message"] == "Switched from Off to Cool"
+    assert calls == []
     await coordinator.async_run_evaluation("poll")
-    assert len(calls) == 1
+    assert calls == []
 
 
 async def test_manual_comfort_alert_is_information_only_and_survives_reload(hass, coord_factory) -> None:
@@ -289,7 +288,7 @@ async def test_comfort_action_waits_for_delayed_climate_state(hass, coord_factor
 
     hass.bus.async_fire(EVENT_MOBILE_APP_ACTION, {"action": ACTION_COMFORT_COOL})
     await hass.async_block_till_done()
-    assert coordinator._comfort_action_pending
+    assert coordinator._notifications.comfort_action_pending
     assert coordinator._aircon_timer_finishes_at is None
     assert coordinator._session.last.value == "Off"
 
@@ -301,7 +300,7 @@ async def test_comfort_action_waits_for_delayed_climate_state(hass, coord_factor
     assert coordinator._aircon_timer_finishes_at == state.last_changed + timedelta(minutes=60)
     assert coordinator.data.mode.value == "Timer"
     assert not coordinator.data.auto_mode
-    assert not coordinator._comfort_action_pending
+    assert not coordinator._notifications.comfort_action_pending
     assert any(call.data.get("data", {}).get("live_update") is True for call in calls)
 
 
@@ -610,8 +609,8 @@ async def test_live_activity_migrates_to_new_comfort_service(hass, coord_factory
     )
     coordinator._aircon_run_started_at = dt_util.utcnow()
     coordinator._aircon_timer_finishes_at = dt_util.utcnow() + timedelta(minutes=60)
-    coordinator._live_activity_active = True
-    coordinator._live_activity_mode = "cool"
+    coordinator._notifications.live_activity_active = True
+    coordinator._notifications.live_activity_mode = "cool"
     await coordinator._save_state()
     await coordinator.async_shutdown()
 
@@ -749,11 +748,11 @@ async def test_timer_completion_stays_for_five_minutes_before_clear(
     assert hass.states.get(climate.entity_id).state == HVACMode.OFF
 
     freezer.tick(timedelta(minutes=5))
-    cleanup = coordinator._live_activity_cleanup_task
+    cleanup = coordinator._notifications.live_activity_cleanup_task
     assert cleanup is not None
     cleanup.cancel()
     await asyncio.gather(cleanup, return_exceptions=True)
-    await coordinator._clear_completed_live_activity(0)
+    await coordinator._notifications.clear_completed_live_activity(0)
     clears = [
         call
         for call in calls
@@ -761,7 +760,7 @@ async def test_timer_completion_stays_for_five_minutes_before_clear(
         and call.data.get("message") == "clear_notification"
     ]
     assert len(clears) == 1
-    assert coordinator._live_activity_completed_at is None
+    assert coordinator._notifications.live_activity_completed_at is None
 
 
 @pytest.mark.parametrize("notify", [False, True])
