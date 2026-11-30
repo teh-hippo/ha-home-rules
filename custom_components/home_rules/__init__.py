@@ -1,6 +1,7 @@
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.event import async_track_state_change_event
@@ -9,6 +10,8 @@ from homeassistant.helpers.typing import ConfigType
 from . import const as c
 from .config_flow import HomeRulesConfigFlow
 from .coordinator import HomeRulesCoordinator
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(c.DOMAIN)
 
 _LEGACY_REACTIVATE_DELAY = "reactivate_delay"
 _RETIRED_CONFIG_KEYS = frozenset(
