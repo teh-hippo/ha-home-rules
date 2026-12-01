@@ -1,6 +1,14 @@
 # CHANGELOG
 
 
+## v4.12.8 (2026-12-01)
+
+### Bug Fixes
+
+- Prevent rapid aircon on/off cycling
+  ([`19e6dd5`](https://github.com/teh-hippo/ha-home-rules/commit/19e6dd5678f6c216a6a2961e8e12e76846e8ed4f))
+
+
 ## v4.12.7 (2026-11-30)
 
 ### Bug Fixes
