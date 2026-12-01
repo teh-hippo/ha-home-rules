@@ -93,6 +93,7 @@ Two independent device switches control what happens when the house reaches Idea
   Battery uses a normal glyph above 50% and a low-battery glyph below 50%.
   The running activity includes an **Extend 15 min** action that adds time to the current deadline without restarting or interrupting the aircon.
   When the timer turns the aircon off, the activity shows a grey **Off** state for five minutes and then clears without a progress bar; extension is unavailable while off.
+  While off, Home Rules also re-clears only its own `home_rules_aircon_timer` tag every 15 minutes to reconcile stale companion-app state without affecting other Live Activities.
   The off message reports whether the room is **Cooled**, **Comfortable**, or **Warm**.
 
 Automatic target notifications default on and target stopping defaults off.

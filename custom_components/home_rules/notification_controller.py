@@ -41,6 +41,7 @@ class NotificationController:
         self.pending_action_notification_at: float = 0.0
         self.pending_action_notification_service: str | None = None
         self.startup_notification_cleanup_pending = False
+        self.timer_tag_last_clear_at: datetime | None = None
 
     def restore(self, stored: Mapping[str, Any], legacy_service: str) -> None:
         self.comfort_prompt_sent = bool(stored.get("comfort_prompt_sent", False))
@@ -66,6 +67,7 @@ class NotificationController:
             stored.get("live_activity_service")
             or stored.get("full_status_title")
         )
+        self.timer_tag_last_clear_at = self._parse_datetime(stored.get("timer_tag_last_clear_at"))
         if self.comfort_prompt_sent and self.comfort_prompt_service is None: self.comfort_prompt_service = legacy_service
         if self.live_activity_active and self.live_activity_service is None: self.live_activity_service = legacy_service
 
@@ -94,6 +96,7 @@ class NotificationController:
             "pending_action_notification": self.pending_action_notification,
             "pending_action_notification_at": self.pending_action_notification_at,
             "pending_action_notification_service": self.pending_action_notification_service,
+            "timer_tag_last_clear_at": self.timer_tag_last_clear_at and self.timer_tag_last_clear_at.isoformat(),
         }
 
     async def shutdown(self) -> None:
@@ -133,14 +136,35 @@ class NotificationController:
     async def sync_live_activity(self, home: HomeInput, timer: datetime | None) -> None:
         if timer is None:
             service = self.live_activity_service or self.comfort_service
-            if self.startup_notification_cleanup_pending and home.aircon_mode is AirconMode.OFF:
+            completion_times = (
+                self.live_activity_completed_at,
+                self.full_status_completed_at,
+            )
+            completion_active = any(
+                completed_at is not None
+                and (dt_util.utcnow() - completed_at).total_seconds() < c.TIMER_COMPLETION_MINUTES * 60
+                for completed_at in completion_times
+            )
+            reconcile_due = self.startup_notification_cleanup_pending or (
+                self.timer_tag_last_clear_at is not None
+                and (dt_util.utcnow() - self.timer_tag_last_clear_at).total_seconds()
+                >= c.NOTIFICATION_RECONCILE_MINUTES * 60
+            )
+            if (
+                home.aircon_mode is AirconMode.OFF
+                and not self.aircon_timer_completion_pending
+                and not completion_active
+                and reconcile_due
+            ):
                 services = dict.fromkeys(
                     filter(None, (service, self.comfort_service, *self.full_status_services))
                 )
                 cleared = True
                 for recipient in services:
                     cleared = await self.clear(c.NOTIFICATION_TAG_TIMER, service=recipient) and cleared
-                self.startup_notification_cleanup_pending = not cleared
+                if services and cleared:
+                    self.timer_tag_last_clear_at = dt_util.utcnow()
+                    self.startup_notification_cleanup_pending = False
             if self.aircon_timer_completion_pending and home.aircon_mode is not AirconMode.OFF: return
             if self.aircon_timer_completion_pending and home.aircon_mode is AirconMode.OFF:
                 self.aircon_timer_completion_pending = False

@@ -54,13 +54,12 @@ async def test_manual_comfort_alert_is_information_only_and_survives_reload(hass
         await restored.async_shutdown()
 
 
-async def test_restart_retries_clear_for_previously_used_inactive_timer_tag(hass, coord_factory) -> None:
+async def test_restart_retries_clear_for_previously_used_inactive_timer_tag(hass, coord_factory, freezer) -> None:
+    from datetime import timedelta
+
     from pytest_homeassistant.common import async_mock_service
 
-    from custom_components.home_rules.const import (
-        CONF_NOTIFICATION_SERVICE,
-        NOTIFICATION_TAG_TIMER,
-    )
+    from custom_components.home_rules.const import CONF_NOTIFICATION_SERVICE, NOTIFICATION_TAG_TIMER
     from custom_components.home_rules.coordinator import HomeRulesCoordinator
 
     calls = async_mock_service(hass, "notify", "mobile_app_test")
@@ -87,6 +86,14 @@ async def test_restart_retries_clear_for_previously_used_inactive_timer_tag(hass
         ]
         assert len(clears) == 1
         assert not restored._notifications.startup_notification_cleanup_pending
+        assert restored._notifications.timer_tag_last_clear_at is not None
+
+        freezer.tick(timedelta(minutes=14))
+        await restored.async_run_evaluation("poll")
+        assert len([call for call in calls if call.data["message"] == "clear_notification"]) == 1
+        freezer.tick(timedelta(minutes=1))
+        await restored.async_run_evaluation("poll")
+        assert len([call for call in calls if call.data["message"] == "clear_notification"]) == 2
     finally:
         await restored.async_shutdown()
 
