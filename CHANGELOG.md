@@ -1,6 +1,19 @@
 # CHANGELOG
 
 
+## v4.12.14 (2026-12-01)
+
+### Bug Fixes
+
+- Restore curtains after evening sun arc
+  ([`a510bd4`](https://github.com/teh-hippo/ha-home-rules/commit/a510bd411478dc1a51704e05bb7e2df50fa7776e))
+
+### Chores
+
+- **deps**: Update softprops/action-gh-release digest to 88b7839
+  ([`d822a28`](https://github.com/teh-hippo/ha-home-rules/commit/d822a28205a9488e0d1eead0af90d92e84b045b4))
+
+
 ## v4.12.13 (2026-12-01)
 
 ### Bug Fixes
