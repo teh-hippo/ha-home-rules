@@ -1,6 +1,14 @@
 # CHANGELOG
 
 
+## v4.12.9 (2026-12-01)
+
+### Bug Fixes
+
+- Preserve aircon cooldown across restarts
+  ([`4a1d416`](https://github.com/teh-hippo/ha-home-rules/commit/4a1d416431a98d054768183b9ed413fedb869adc))
+
+
 ## v4.12.8 (2026-12-01)
 
 ### Bug Fixes
