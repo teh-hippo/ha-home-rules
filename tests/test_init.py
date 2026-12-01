@@ -32,33 +32,28 @@ async def test_migration_enforces_minimum_aircon_change_gap(hass, mock_entry) ->
     assert mock_entry.options[CONF_REACTIVATE_DELAY_MINUTES] == DEFAULT_REACTIVATE_DELAY_MINUTES
 
 
-async def test_dehumidifier_tank_full_repair_follows_sensor(hass, mock_entry) -> None:
+async def test_setup_removes_legacy_dehumidifier_repair_without_changing_sensor(hass, mock_entry) -> None:
     from homeassistant.helpers import issue_registry as ir
 
-    from custom_components.home_rules.const import (
-        DEHUMIDIFIER_TANK_ENTITY_ID,
+    from custom_components.home_rules.const import DOMAIN
+
+    hass.states.async_set("binary_sensor.dehumidifier_tank_full", "on")
+    registry = ir.async_get(hass)
+    ir.async_create_issue(
+        hass,
         DOMAIN,
-        ISSUE_DEHUMIDIFIER_TANK_FULL,
+        "dehumidifier_tank_full",
+        is_fixable=False,
+        is_persistent=True,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="dehumidifier_tank_full",
     )
 
-    hass.states.async_set(DEHUMIDIFIER_TANK_ENTITY_ID, "on")
     assert await hass.config_entries.async_setup(mock_entry.entry_id)
     await hass.async_block_till_done()
 
-    registry = ir.async_get(hass)
-    issue = registry.async_get_issue(DOMAIN, ISSUE_DEHUMIDIFIER_TANK_FULL)
-    assert issue is not None
-    assert issue.is_persistent
-    assert issue.severity is ir.IssueSeverity.WARNING
-    assert issue.config_entry_id == mock_entry.entry_id
-
-    hass.states.async_set(DEHUMIDIFIER_TANK_ENTITY_ID, "unavailable")
-    await hass.async_block_till_done()
-    assert registry.async_get_issue(DOMAIN, ISSUE_DEHUMIDIFIER_TANK_FULL) is issue
-
-    hass.states.async_set(DEHUMIDIFIER_TANK_ENTITY_ID, "off")
-    await hass.async_block_till_done()
-    assert registry.async_get_issue(DOMAIN, ISSUE_DEHUMIDIFIER_TANK_FULL) is None
+    assert registry.async_get_issue(DOMAIN, "dehumidifier_tank_full") is None
+    assert hass.states.get("binary_sensor.dehumidifier_tank_full").state == "on"
 
 
 @pytest.mark.parametrize("forecast", ["0", "invalid"])
