@@ -1,6 +1,14 @@
 # CHANGELOG
 
 
+## v4.12.10 (2026-12-01)
+
+### Bug Fixes
+
+- Confirm occupancy before evaluating aircon
+  ([`adb49dd`](https://github.com/teh-hippo/ha-home-rules/commit/adb49ddba6c366800b5378f13aa261b08712fc6f))
+
+
 ## v4.12.9 (2026-12-01)
 
 ### Bug Fixes
