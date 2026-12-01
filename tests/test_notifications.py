@@ -171,8 +171,13 @@ async def test_comfort_prompt_starts_best_mode_as_manual_timer(
     assert live_updates[0].data["data"]["chronometer"] is True
 
 
-async def test_comfort_prompt_resets_only_after_eligibility_changes(hass, coord_factory, virtual_climates) -> None:
-    from pytest_homeassistant.common import async_mock_service
+async def test_comfort_prompt_resets_only_after_eligibility_changes(
+    hass, coord_factory, freezer, virtual_climates
+) -> None:
+    from datetime import timedelta
+
+    from homeassistant.util import dt as dt_util
+    from pytest_homeassistant.common import async_fire_time_changed, async_mock_service
 
     from custom_components.home_rules.const import (
         CONF_NOTIFICATION_SERVICE,
@@ -197,7 +202,13 @@ async def test_comfort_prompt_resets_only_after_eligibility_changes(hass, coord_
 
     hass.states.async_set("zone.home", "0")
     await hass.async_block_till_done()
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
     hass.states.async_set("zone.home", "1")
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass, dt_util.utcnow())
     await hass.async_block_till_done()
     await coordinator.async_run_evaluation("arrival", prompt_service="notify.mobile_app_test")
 
@@ -258,6 +269,57 @@ async def test_poll_does_not_create_arrival_prompt_while_already_home(hass, coor
     await coordinator.async_run_evaluation("poll")
 
     assert not [call for call in calls if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_COMFORT]
+
+
+async def test_occupancy_change_requires_one_continuous_minute(hass, coord_factory, freezer) -> None:
+    from datetime import timedelta
+
+    from homeassistant.util import dt as dt_util
+    from pytest_homeassistant.common import async_fire_time_changed, async_mock_service
+
+    from custom_components.home_rules.const import ControlMode
+
+    starts = async_mock_service(hass, "climate", "set_hvac_mode")
+    async_mock_service(hass, "climate", "set_temperature")
+    hass.states.async_set("zone.home", "0")
+    coordinator = await coord_factory()
+    coordinator.only_cool_when_home = True
+    await coordinator.async_set_mode(ControlMode.AUTOMATIC)
+    await coordinator.async_run_evaluation("startup")
+
+    hass.states.async_set("zone.home", "1")
+    await hass.async_block_till_done()
+    assert not starts
+
+    freezer.tick(timedelta(seconds=59))
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+    assert not starts
+
+    hass.states.async_set("zone.home", "0")
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(seconds=2))
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+    assert not starts
+
+    freezer.tick(timedelta(seconds=59))
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+    assert not starts
+
+    freezer.tick(timedelta(seconds=1))
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+    assert not starts
+
+    hass.states.async_set("zone.home", "1")
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+    assert len(starts) == 1
+    assert coordinator.last_evaluation["trigger"] == "occupancy"
 
 
 async def test_comfort_action_waits_for_delayed_climate_state(hass, coord_factory) -> None:
@@ -421,7 +483,7 @@ async def test_departure_defers_stop_and_rechecks_at_short_cycle_deadline(
 
     from homeassistant.components.climate import HVACMode
     from homeassistant.util import dt as dt_util
-    from pytest_homeassistant.common import async_mock_service
+    from pytest_homeassistant.common import async_fire_time_changed, async_mock_service
 
     from custom_components.home_rules.const import (
         CONF_COMFORT_NOTIFICATION_SERVICE,
@@ -450,6 +512,9 @@ async def test_departure_defers_stop_and_rechecks_at_short_cycle_deadline(
 
     hass.states.async_set("zone.home", "0")
     await hass.async_block_till_done()
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
     assert hass.states.get(climate.entity_id).state == HVACMode.COOL
     assert coordinator.last_evaluation["adjustment"] == HomeOutput.NO_CHANGE.value
     pending_action = coordinator._session.pending_action
@@ -464,6 +529,9 @@ async def test_departure_defers_stop_and_rechecks_at_short_cycle_deadline(
 
     hass.states.async_set("zone.home", "1")
     await hass.async_block_till_done()
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
     pending_action = coordinator._session.pending_action
     assert pending_action is None
     assert any(
@@ -473,6 +541,9 @@ async def test_departure_defers_stop_and_rechecks_at_short_cycle_deadline(
     )
 
     hass.states.async_set("zone.home", "0")
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass, dt_util.utcnow())
     await hass.async_block_till_done()
     pending_action = coordinator._session.pending_action
     assert pending_action is HomeOutput.OFF

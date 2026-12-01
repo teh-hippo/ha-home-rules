@@ -108,7 +108,7 @@ Manual Dry remains allowed.
 
 **Only Cool When Home** requires the optional **Comfort occupancy** entity to be home before an automatic cooling or drying start.
   It defaults to Home Assistant's `zone.home` aggregate, or it can be a person or device tracker so only a specific occupant authorises normal cooling.
-  Arrivals and departures are evaluated on the next poll.
+  Arrivals and departures are confirmed after the occupancy state remains unchanged for one minute, using Home Assistant's native same-state trigger behaviour.
   A departure stops an automatic run.
   Manual cooling is not blocked.
 The existing 100 W battery-power noise floor is fixed.
@@ -139,8 +139,8 @@ A user-selected HVAC mode transfers an automatic run to manual ownership for the
 When the house is above Comfort Temperature, someone is home, and automatic rules cannot start cooling, Home Rules can send an actionable prompt.
 Approving starts the best-fit mode for the configured manual timer; Dry is used when humidity is suitable, otherwise Cool.
 Ignoring the prompt suppresses repeats until the house leaves and re-enters the eligible state.
-Occupancy changes trigger an immediate evaluation, rather than waiting for the next poll.
-An arrival prompt waits for one continuous minute and uses the configured comfort notification service.
+Occupancy changes trigger an evaluation after one continuous minute in the new state, rather than waiting for the next poll.
+The existing arrival prompt uses the same one-minute confirmation period and the configured comfort notification service.
 Hot-house prompts without an attributable arrival and timer Live Activities use the configured family/comfort service.  Routine mode-change diagnostics are not sent as notifications.
 
 With **Only Cool When Home** enabled, Home Rules may end a manual run early after a confirmed departure if there is live solar, no grid import, and the battery is measurably charging below the configured full threshold.

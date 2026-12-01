@@ -16,10 +16,14 @@ from homeassistant.const import (
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
 )
-from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, HomeAssistant, State, callback
 from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import issue_registry as ir
-from homeassistant.helpers.event import async_track_point_in_utc_time, async_track_state_change_event
+from homeassistant.helpers.event import (
+    async_track_point_in_utc_time,
+    async_track_same_state,
+    async_track_state_change_event,
+)
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
@@ -72,6 +76,7 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         self._shade = ShadeController(self)
         self._climate_unsub: CALLBACK_TYPE | None = None; self._climate_write_in_progress = False
         self._occupancy_unsub: CALLBACK_TYPE | None = None
+        self._occupancy_confirmation_unsub: CALLBACK_TYPE | None = None
         self._pending_action_unsub: CALLBACK_TYPE | None = None
         self._mobile_action_unsub: CALLBACK_TYPE | None = None
         self._climate_tasks: set[asyncio.Task[Any]] = set()
@@ -172,6 +177,7 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
     def _unsubscribe_climate(self) -> None:
         if self._climate_unsub is not None: self._climate_unsub(); self._climate_unsub = None
         if self._occupancy_unsub is not None: self._occupancy_unsub(); self._occupancy_unsub = None
+        if self._occupancy_confirmation_unsub is not None: self._occupancy_confirmation_unsub(); self._occupancy_confirmation_unsub = None
         if self._mobile_action_unsub is not None: self._mobile_action_unsub(); self._mobile_action_unsub = None
         if self._pending_action_unsub is not None: self._pending_action_unsub(); self._pending_action_unsub = None
         self._shade.unsubscribe()
@@ -260,12 +266,22 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             elif previous == "home" and current != "home":
                 if task := self._arrival_tasks.pop(entity_id, None): task.cancel()
             if self._initialized and entity_id == self.occupancy_entity_id:
-                task = self.hass.async_create_task(self._async_run_occupancy_evaluation(), "home_rules occupancy change")
-                self._climate_tasks.add(task); task.add_done_callback(self._climate_tasks.discard)
+                self._async_confirm_occupancy_change(new)
             return
         if self._initialized and old != new:
-            task = self.hass.async_create_task(self._async_run_occupancy_evaluation(), "home_rules occupancy change")
-            self._climate_tasks.add(task); task.add_done_callback(self._climate_tasks.discard)
+            self._async_confirm_occupancy_change(new)
+
+    @callback
+    def _async_confirm_occupancy_change(self, state: State | None) -> None:
+        if self._occupancy_confirmation_unsub is not None: self._occupancy_confirmation_unsub()
+        expected = state.state if state is not None else None
+        self._occupancy_confirmation_unsub = async_track_same_state(
+            self.hass,
+            timedelta(minutes=c.DEFAULT_OCCUPANCY_CONFIRMATION_MINUTES),
+            self._async_run_confirmed_occupancy_evaluation,
+            lambda _entity_id, _old, new: (new.state if new is not None else None) == expected,
+            self.occupancy_entity_id,
+        )
 
     @callback
     def _async_handle_mobile_action(self, event: Event) -> None:
@@ -310,6 +326,10 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
     async def _async_run_occupancy_evaluation(self) -> None:
         try: await self.async_run_evaluation("occupancy")
         except UpdateFailed as err: self.async_set_update_error(err)
+
+    async def _async_run_confirmed_occupancy_evaluation(self) -> None:
+        self._occupancy_confirmation_unsub = None
+        await self._async_run_occupancy_evaluation()
 
     @callback
     def _arrival_task_done(self, person_entity_id: str, task: asyncio.Task[None]) -> None:
