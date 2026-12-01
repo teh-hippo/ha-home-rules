@@ -128,6 +128,11 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 * float(entry.options.get(c.CONF_EVAL_INTERVAL, c.DEFAULT_EVAL_INTERVAL))
                 / 60
             )
+        if c.CONF_REACTIVATE_DELAY_MINUTES in options:
+            options[c.CONF_REACTIVATE_DELAY_MINUTES] = max(
+                c.DEFAULT_REACTIVATE_DELAY_MINUTES,
+                float(options[c.CONF_REACTIVATE_DELAY_MINUTES]),
+            )
         registry = er.async_get(hass)
         for platform, key in _RETIRED_ENTITIES:
             if entity_id := registry.async_get_entity_id(platform, c.DOMAIN, f"{entry.entry_id}_{key}"):

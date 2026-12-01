@@ -19,7 +19,7 @@ from homeassistant.const import (
 from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import issue_registry as ir
-from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.event import async_track_point_in_utc_time, async_track_state_change_event
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
@@ -42,7 +42,7 @@ from .shade_controller import ShadeController
 from .shade_rules import ShadePhase
 
 _HOME_RECORD_FIELDS = ("generation", "grid_usage", "temperature", "temperature_available", "humidity", "humidity_available", "have_solar", "auto", "aircon_mode", "battery_discharge", "battery_charging", "battery_soc", "someone_home", "solar_forecast_recovery", "grid_available")
-_SESSION_RECORD_FIELDS = ("tolerated", "reactivate_at", "solar_run_eligible", "solar_lost_at", "solar_recovered_at", "manual_seen_home")
+_SESSION_RECORD_FIELDS = ("tolerated", "reactivate_at", "solar_run_eligible", "solar_lost_at", "solar_recovered_at", "manual_seen_home", "pending_action", "pending_at", "pending_reason")
 _CLEAR_ISSUES = (c.ISSUE_RUNTIME, c.ISSUE_ENTITY_MISSING, c.ISSUE_INVALID_UNIT, c.ISSUE_ENTITY_UNAVAILABLE)
 
 
@@ -72,6 +72,7 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         self._shade = ShadeController(self)
         self._climate_unsub: CALLBACK_TYPE | None = None; self._climate_write_in_progress = False
         self._occupancy_unsub: CALLBACK_TYPE | None = None
+        self._pending_action_unsub: CALLBACK_TYPE | None = None
         self._mobile_action_unsub: CALLBACK_TYPE | None = None
         self._climate_tasks: set[asyncio.Task[Any]] = set()
         self._arrival_tasks: dict[str, asyncio.Task[None]] = {}
@@ -106,7 +107,7 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
     @property
     def parameters(self) -> RuleParameters:
         g, o = self.get_parameter, self.config_entry.options
-        return RuleParameters(g(c.CONF_GENERATION_COOL_THRESHOLD, c.DEFAULT_GENERATION_COOL_THRESHOLD), g(c.CONF_GENERATION_DRY_THRESHOLD, c.DEFAULT_GENERATION_DRY_THRESHOLD), g(c.CONF_TEMPERATURE_THRESHOLD, c.DEFAULT_TEMPERATURE_THRESHOLD), c.DRY_MODE_HUMIDITY_CUTOFF, self.dry_mode_enabled, int(o.get(c.CONF_GRID_USAGE_DELAY, c.DEFAULT_GRID_USAGE_DELAY)), float(o.get(c.CONF_REACTIVATE_DELAY_MINUTES, c.DEFAULT_REACTIVATE_DELAY_MINUTES)), g(c.CONF_TEMPERATURE_COOL, c.DEFAULT_TEMPERATURE_COOL), self.stop_at_comfort_temperature, solar_run_on_minutes=float(o.get(c.CONF_SOLAR_RUN_ON_MINUTES, c.DEFAULT_SOLAR_RUN_ON_MINUTES)), evaluation_interval=float(o.get(c.CONF_EVAL_INTERVAL, c.DEFAULT_EVAL_INTERVAL)))
+        return RuleParameters(g(c.CONF_GENERATION_COOL_THRESHOLD, c.DEFAULT_GENERATION_COOL_THRESHOLD), g(c.CONF_GENERATION_DRY_THRESHOLD, c.DEFAULT_GENERATION_DRY_THRESHOLD), g(c.CONF_TEMPERATURE_THRESHOLD, c.DEFAULT_TEMPERATURE_THRESHOLD), c.DRY_MODE_HUMIDITY_CUTOFF, self.dry_mode_enabled, int(o.get(c.CONF_GRID_USAGE_DELAY, c.DEFAULT_GRID_USAGE_DELAY)), max(c.DEFAULT_REACTIVATE_DELAY_MINUTES, float(o.get(c.CONF_REACTIVATE_DELAY_MINUTES, c.DEFAULT_REACTIVATE_DELAY_MINUTES))), g(c.CONF_TEMPERATURE_COOL, c.DEFAULT_TEMPERATURE_COOL), self.stop_at_comfort_temperature, solar_run_on_minutes=float(o.get(c.CONF_SOLAR_RUN_ON_MINUTES, c.DEFAULT_SOLAR_RUN_ON_MINUTES)), evaluation_interval=float(o.get(c.CONF_EVAL_INTERVAL, c.DEFAULT_EVAL_INTERVAL)))
 
     async def async_set_mode(self, mode: c.ControlMode) -> None: self.control_mode = mode; await self._save_state()
     async def async_set_power_policy(self, policy: c.PowerPolicy) -> None: self.power_policy = policy; self._session.tolerated = 0; await self._save_state()
@@ -125,7 +126,15 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         self._shade.restore(stored.get("shade", {}))
         last = session.get("last")
         legacy_delay = float(session.get("reactivate_delay", 0)) * float(self.config_entry.options.get(c.CONF_EVAL_INTERVAL, c.DEFAULT_EVAL_INTERVAL))
-        self._session = CachedState(reactivate_at=float(session.get("reactivate_at", dt_util.utcnow().timestamp() + legacy_delay if legacy_delay else 0)), tolerated=int(session.get("tolerated", 0)), last=HomeOutput(last) if last else None, failed_to_change=int(session.get("failed_to_change", 0)), solar_run_eligible=bool(session.get("solar_run_eligible", False)), solar_lost_at=session.get("solar_lost_at"), solar_recovered_at=session.get("solar_recovered_at"), manual_seen_home=bool(session.get("manual_seen_home", False)))
+        pending_action: HomeOutput | None = None
+        with suppress(TypeError, ValueError): pending_action = HomeOutput(session["pending_action"]) if session.get("pending_action") else None
+        self._session = CachedState(reactivate_at=float(session.get("reactivate_at", dt_util.utcnow().timestamp() + legacy_delay if legacy_delay else 0)), tolerated=int(session.get("tolerated", 0)), last=HomeOutput(last) if last else None, failed_to_change=int(session.get("failed_to_change", 0)), solar_run_eligible=bool(session.get("solar_run_eligible", False)), solar_lost_at=session.get("solar_lost_at"), solar_recovered_at=session.get("solar_recovered_at"), manual_seen_home=bool(session.get("manual_seen_home", False)), pending_action=pending_action, pending_at=float(session.get("pending_at", 0)), pending_reason=session.get("pending_reason"))
+        climate = self.hass.states.get(self._inputs.entity_id(c.CONF_CLIMATE_ENTITY_ID))
+        if session and climate is not None and climate.state not in (STATE_UNKNOWN, STATE_UNAVAILABLE):
+            self._session.reactivate_at = max(
+                self._session.reactivate_at,
+                climate.last_changed.timestamp() + self.parameters.reactivate_delay * 60,
+            )
         self._auto_mode, self._last_changed = bool(stored.get("auto_mode", False)), stored.get("last_changed")
         self._recent = deque(stored.get("recent_evaluations", []), maxlen=c.MAX_RECENT_EVALUATIONS)
         self._aircon_timer_finishes_at = dt_util.parse_datetime(str(v)) if (v := stored.get("aircon_timer_finishes_at")) else None
@@ -170,6 +179,7 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         if self._climate_unsub is not None: self._climate_unsub(); self._climate_unsub = None
         if self._occupancy_unsub is not None: self._occupancy_unsub(); self._occupancy_unsub = None
         if self._mobile_action_unsub is not None: self._mobile_action_unsub(); self._mobile_action_unsub = None
+        if self._pending_action_unsub is not None: self._pending_action_unsub(); self._pending_action_unsub = None
         self._shade.unsubscribe()
     @staticmethod
     def _valid_setpoint(value: object) -> float | None:
@@ -199,6 +209,8 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         old, new = event.data["old_state"], event.data["new_state"]
         if new is None: return
         state_changed = old is not None and old.state != new.state
+        if state_changed and (old is None or old.state in (AirconMode.OFF, STATE_UNKNOWN, STATE_UNAVAILABLE)) and new.state not in (AirconMode.OFF, STATE_UNKNOWN, STATE_UNAVAILABLE):
+            self._session.record_start(new.last_changed.timestamp(), self.parameters.reactivate_delay)
         if new.state == AirconMode.OFF:
             was_running = self._auto_mode or self._session.last in (HomeOutput.COOL, HomeOutput.DRY, HomeOutput.ON, HomeOutput.TIMER) or (old is not None and old.state not in (AirconMode.OFF, STATE_UNKNOWN, STATE_UNAVAILABLE))
             self._auto_mode = False; self._reset_target_tracking(); self._clear_aircon_timer(); self._aircon_run_started_at = None; self._session.last = HomeOutput.OFF
@@ -324,6 +336,23 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         try: await self.async_run_evaluation("climate")
         except UpdateFailed as err: self.async_set_update_error(err)
 
+    @callback
+    def _async_handle_pending_action(self, _now: datetime) -> None:
+        if self._pending_action_unsub is not None: self._pending_action_unsub()
+        self._pending_action_unsub = None
+        task = self.hass.async_create_task(self._async_run_pending_action_evaluation(), "home_rules pending action")
+        self._climate_tasks.add(task); task.add_done_callback(self._climate_tasks.discard)
+
+    async def _async_run_pending_action_evaluation(self) -> None:
+        try: await self.async_run_evaluation("pending_action")
+        except UpdateFailed as err: self.async_set_update_error(err)
+
+    def _sync_pending_action_callback(self) -> None:
+        if self._pending_action_unsub is not None: self._pending_action_unsub(); self._pending_action_unsub = None
+        if self._session.pending_action is None or self._session.pending_at <= 0: return
+        deadline = dt_util.utc_from_timestamp(max(dt_util.utcnow().timestamp(), self._session.pending_at))
+        self._pending_action_unsub = async_track_point_in_utc_time(self.hass, self._async_handle_pending_action, deadline)
+
     async def _async_update_data(self) -> CoordinatorData:
         return await self._evaluate_with_error_handling("poll")
 
@@ -350,9 +379,14 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             current = current_state(home); smoothed_gen = self._inputs.smoothed_generation(home.generation); decision_home = replace(home, generation=smoothed_gen)
             if not self._initialized: self._initialized = True; self._sync_on_startup(current, home)
             elif self._session.last is None: self._session.last = current
+            previous_reactivate_at = self._session.reactivate_at
+            is_monitor = self.control_mode is c.ControlMode.MONITOR
+            monitor_stop = is_monitor and decision_home.aircon_mode is not AirconMode.OFF
+            if monitor_stop: self._session.reactivate_at = 0
             adjustment, reason = adjust(params, decision_home, self._session); target_temperature = self._adjusted_setpoint if home.auto and self._adjusted_setpoint is not None else params.temperature_cool
+            if monitor_stop: self._session.reactivate_at = previous_reactivate_at
             if reason == R_TIMER_EXPIRED and self._aircon_timer_finishes_at is None: self._aircon_timer_finishes_at = dt_util.utcnow()
-            previous = self._session.last; applied = apply_adjustment(self._session, current, adjustment); is_monitor = self.control_mode is c.ControlMode.MONITOR
+            previous = self._session.last; applied = apply_adjustment(self._session, current, adjustment)
             if is_monitor: self._session.failed_to_change, applied = 0, True
             if not applied: raise HomeAssistantError("failed to apply adjustment")
             completion_pending = reason == R_TIMER_EXPIRED and self.control_mode is c.ControlMode.AUTOMATIC
@@ -360,7 +394,10 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             try: await self._execute_adjustment(adjustment, target_temperature)
             except Exception:
                 if completion_pending: self._notifications.aircon_timer_completion_pending = False
+                if adjustment is HomeOutput.OFF: self._session.reactivate_at = previous_reactivate_at
                 raise
+            if adjustment is HomeOutput.OFF and (climate_state := self.hass.states.get(self._inputs.entity_id(c.CONF_CLIMATE_ENTITY_ID))) is not None and climate_state.state != AirconMode.OFF:
+                self._session.reactivate_at = previous_reactivate_at
             if adjustment is HomeOutput.NO_CHANGE and home.auto and home.enabled and home.temperature_available and home.aircon_mode in (AirconMode.COOL, AirconMode.DRY) and self.control_mode is c.ControlMode.AUTOMATIC:
                 climate = self._inputs.state(c.CONF_CLIMATE_ENTITY_ID, "climate")
                 if climate.attributes.get("temperature") is not None and climate.attributes["temperature"] != target_temperature: await self._set_climate_target(target_temperature)
@@ -373,10 +410,12 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             await self._notifications.sync_live_activity(activity_home, timer)
             await self._notifications.maybe_notify_target(home, adjustment, params)
             await self._notifications.maybe_prompt_for_comfort(home, adjustment, prompt_service)
+            await self._notifications.sync_pending_action()
             mode = HomeOutput.TIMER if timer is not None and home.enabled else self._session.last or current
             record = {"time": now, "trigger": trigger, "current": current.value, "adjustment": adjustment.value, "mode": mode.value, "reason": reason, "dry_run": is_monitor, "control_mode": self.control_mode.value, "power_policy": self.power_policy.value, "target_temperature": target_temperature, "adjusted_setpoint": self._adjusted_setpoint, "stop_at_comfort_temperature": params.stop_at_comfort_temperature, "automatic_target_notifications": self.automatic_target_notifications, "raw_generation": home.generation, "smoothed_generation": round(smoothed_gen, 1), "fallback_inputs": dict(self._fallback_inputs), "reactivate_delay_remaining": max(0.0, self._session.reactivate_at - home.now), "solar_run_on_deadline": self._session.solar_run_on_deadline(params), "shade_phase": shade_result.phase.value, "shade_decision": shade_result.reason, "shade_manual_override": self._shade.manual_override_phase, "shade_room_in_use": self._shade.room_in_use()} | {k: getattr(home, k) for k in _HOME_RECORD_FIELDS} | {k: getattr(self._session, k) for k in _SESSION_RECORD_FIELDS}
             record["parameters"] = asdict(params)
             self._last_record = record; self._recent.appendleft(record); await self._save_state(); self.hass.bus.async_fire(c.EVENT_EVALUATION, record)
+            self._sync_pending_action_callback()
             for issue in _CLEAR_ISSUES: self._clear_issue(issue)
             self._first_refresh_done = True
             return CoordinatorData(mode=mode, adjustment=adjustment, decision=f"{mode.value} - {reason}", solar_available=home.have_solar, auto_mode=self._auto_mode, timer_finishes_at=timer, last_evaluated=now, last_changed=self._last_changed, shade_phase=shade_result.phase, shade_decision=shade_result.reason)

@@ -69,7 +69,7 @@ async def test_options_flow_updates_values_and_accepts_notify_service(hass, mock
     user_input[CONF_NOTIFICATION_SERVICE] = "notify.mobile_app_test"
     user_input[CONF_COMFORT_NOTIFICATION_SERVICE] = "notify.family"
     user_input[CONF_FULL_STATUS_NOTIFICATION_SERVICES] = ["notify.mobile_app_hippo16s"]
-    user_input[CONF_REACTIVATE_DELAY_MINUTES] = 12.5
+    user_input[CONF_REACTIVATE_DELAY_MINUTES] = 20
     user_input[CONF_SOLAR_RUN_ON_MINUTES] = 37
     result = await hass.config_entries.options.async_configure(result["flow_id"], user_input)
 
@@ -77,7 +77,7 @@ async def test_options_flow_updates_values_and_accepts_notify_service(hass, mock
     assert result["data"][CONF_NOTIFICATION_SERVICE] == "notify.mobile_app_test"
     assert result["data"][CONF_COMFORT_NOTIFICATION_SERVICE] == "notify.family"
     assert result["data"][CONF_FULL_STATUS_NOTIFICATION_SERVICES] == ["notify.mobile_app_hippo16s"]
-    assert result["data"][CONF_REACTIVATE_DELAY_MINUTES] == 12.5
+    assert result["data"][CONF_REACTIVATE_DELAY_MINUTES] == 20
     assert result["data"][CONF_SOLAR_RUN_ON_MINUTES] == 37
 
 

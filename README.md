@@ -69,9 +69,10 @@ The Home Comfort Live Activity only recommends an active shade-closing action; i
   Setting the allowance to zero disables run-on.
   Home Rules does not enforce a battery charge reserve; inverter protections remain external.
 
-**Minimum off time** applies after every switch-off, including manual stops and timer expiry.
-It uses elapsed minutes, not evaluation counts, and its deadline survives restarts.
-Manual starts remain possible during the automatic-start cooldown.
+**Minimum time between on/off changes** defaults to 15 minutes and applies in both directions after observed climate state changes, including manual changes and timer expiry.
+An automatic start or stop that occurs inside the protected window is deferred until the deadline rather than discarded.
+Home Rules re-evaluates at that deadline and cancels the pending action if the conditions no longer require it; the comfort notification service shows the pending action.
+The deadline survives restarts, while user-initiated manual climate changes remain possible.
 
 **Temperature control.** Normal automatic starts use **Comfort Temperature** (default 24°C) as the upper comfort boundary.
 **Ideal Temperature** (default 22°C) is the target sent to the climate entity.

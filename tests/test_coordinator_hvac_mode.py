@@ -91,7 +91,11 @@ async def test_manual_timer_expires_after_mode_change_and_can_start_again(
         )
         await hass.async_block_till_done()
         assert coordinator.data.timer_finishes_at == deadline
-        remaining = max(0.0, (deadline - dt_util.utcnow()).total_seconds())
+        remaining = max(
+            0.0,
+            coordinator._session.reactivate_at - dt_util.utcnow().timestamp(),
+            (deadline - dt_util.utcnow()).total_seconds(),
+        )
         freezer.tick(timedelta(seconds=remaining))
         await coordinator.async_run_evaluation("poll")
         await hass.async_block_till_done()
@@ -106,6 +110,7 @@ async def test_expired_timer_retries_if_off_not_observed(hass, coord_factory, fr
 
     from homeassistant.exceptions import HomeAssistantError
     from homeassistant.helpers.update_coordinator import UpdateFailed
+    from homeassistant.util import dt as dt_util
 
     from custom_components.home_rules.const import CONF_AIRCON_TIMER_DURATION, ControlMode
     from custom_components.home_rules.rules import R_TIMER_EXPIRED
@@ -125,6 +130,7 @@ async def test_expired_timer_retries_if_off_not_observed(hass, coord_factory, fr
     await coordinator.async_set_mode(ControlMode.AUTOMATIC)
     await coordinator.async_run_evaluation("startup")
     freezer.tick(timedelta(minutes=2))
+    freezer.tick(timedelta(seconds=max(0.0, coordinator._session.reactivate_at - dt_util.utcnow().timestamp())))
     if fail:
         with pytest.raises(UpdateFailed) as err:
             await coordinator.async_run_evaluation("poll")
@@ -192,7 +198,11 @@ async def test_automatic_mode_change_becomes_manual_without_restarting_timer(
     )
 
 
-async def test_temporary_automatic_setpoint_changes_current_run_only(hass, coord_factory, virtual_climates) -> None:
+async def test_temporary_automatic_setpoint_changes_current_run_only(
+    hass, coord_factory, virtual_climates, freezer
+) -> None:
+    from datetime import timedelta
+
     from homeassistant.components.climate import HVACMode
 
     from custom_components.home_rules.const import ControlMode
@@ -203,6 +213,7 @@ async def test_temporary_automatic_setpoint_changes_current_run_only(hass, coord
     coordinator.stop_at_comfort_temperature = True
     await coordinator.async_set_mode(ControlMode.AUTOMATIC)
     await coordinator.async_run_evaluation("startup")
+    freezer.tick(timedelta(minutes=coordinator.parameters.reactivate_delay))
 
     await hass.services.async_call(
         "climate",

@@ -35,6 +35,7 @@ from custom_components.home_rules.rules import (
     R_RUN_ON_EXPIRED,
     R_SOLAR_COOL,
     R_SOLAR_DRY,
+    R_STATE_CHANGE_WAIT,
     R_TARGET_REACHED,
     R_TEMPERATURE_UNAVAILABLE,
     R_TIMER_EXPIRED,
@@ -329,13 +330,20 @@ class TestAdjustReactivateDelay:
                 OUT.NO_CHANGE, R_REACTIVATE_WAIT
             )
             assert state.reactivate_at == 120
+            assert state.pending_action is OUT.COOL
+            assert state.pending_at == 120
         assert adjust(TEST_PARAMS, home(generation=6000, now=120), state).output is OUT.COOL
+        assert state.pending_action is None
 
-    def test_cooldown_does_not_block_manual_run_or_timer_expiry(self):
+    def test_minimum_gap_defers_timer_expiry_while_allowing_existing_manual_run(self):
         state = CachedState(reactivate_at=120, last=OUT.TIMER)
         running = home(aircon_mode=AirconMode.COOL, auto=False, timer=True)
         assert adjust(TEST_PARAMS, running, state).output is OUT.NO_CHANGE
-        assert adjust(TEST_PARAMS, replace(running, timer=False), state).output is OUT.OFF
+        assert adjust(TEST_PARAMS, replace(running, timer=False), state) == AdjustResult(
+            OUT.NO_CHANGE, R_STATE_CHANGE_WAIT
+        )
+        assert state.pending_action is OUT.OFF
+        assert state.pending_reason == R_TIMER_EXPIRED
 
 
 # ---------------------------------------------------------------------------
@@ -1286,7 +1294,7 @@ class TestReasonConstants:
     ],
 )
 def test_automatic_target_stop_precedes_power_and_mode_changes(mode, boost, generation, grid, discharge, temperature):
-    state = CachedState(tolerated=1, reactivate_at=60)
+    state = CachedState(tolerated=1)
     result = adjust(
         replace(TEST_PARAMS, stop_at_comfort_temperature=True),
         home(

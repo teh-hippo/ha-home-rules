@@ -34,6 +34,7 @@ R_ALREADY_DRYING = "Already drying on solar"
 R_GRID_TOLERATED = "Grid usage tolerated"
 R_GRID_TOO_HIGH = "Grid usage too high"
 R_REACTIVATE_WAIT = "Waiting reactivate delay"
+R_STATE_CHANGE_WAIT = "Waiting minimum time between aircon changes"
 R_DISABLED = "Disabled"
 R_UNKNOWN_MODE = "Unknown aircon mode"
 R_TIMER_EXPIRED = "Timer expired"
@@ -141,6 +142,9 @@ class CachedState:
     solar_lost_at: float | None = None
     solar_recovered_at: float | None = None
     manual_seen_home: bool = False
+    pending_action: HomeOutput | None = None
+    pending_at: float = 0.0
+    pending_reason: str | None = None
 
     def clear_solar_run(self) -> None:
         self.solar_run_eligible = False
@@ -150,6 +154,21 @@ class CachedState:
         self.reactivate_at = max(self.reactivate_at, now + delay_minutes * 60)
         self.tolerated = 0
         self.clear_solar_run()
+        self.clear_pending_action()
+
+    def record_start(self, now: float, delay_minutes: float) -> None:
+        self.reactivate_at = max(self.reactivate_at, now + delay_minutes * 60)
+        self.clear_pending_action()
+
+    def defer_action(self, action: HomeOutput, reason: str) -> None:
+        self.pending_action = action
+        self.pending_at = self.reactivate_at
+        self.pending_reason = reason
+
+    def clear_pending_action(self) -> None:
+        self.pending_action = None
+        self.pending_at = 0.0
+        self.pending_reason = None
 
     def solar_run_on_deadline(self, config: RuleParameters) -> float | None:
         if self.solar_lost_at is None:
@@ -249,7 +268,17 @@ def _idle_reason(config: RuleParameters, home: HomeInput, activation: str | None
     return activation or default
 
 
-def _stop(config: RuleParameters, home: HomeInput, state: CachedState, reason: str) -> AdjustResult:
+def _stop(
+    config: RuleParameters,
+    home: HomeInput,
+    state: CachedState,
+    reason: str,
+    *,
+    immediate: bool = False,
+) -> AdjustResult:
+    if not immediate and home.now < state.reactivate_at:
+        state.defer_action(HomeOutput.OFF, reason)
+        return AdjustResult(HomeOutput.NO_CHANGE, R_STATE_CHANGE_WAIT)
     state.record_stop(home.now, config.reactivate_delay)
     return AdjustResult(HomeOutput.OFF, reason)
 
@@ -292,6 +321,7 @@ def adjust(config: RuleParameters, home: HomeInput, state: CachedState) -> Adjus
     Mutates `state` (tolerance counters, reactivation delay, last output).
     """
     h = home
+    state.clear_pending_action()
     if h.aircon_mode is AirconMode.OFF or not h.auto:
         state.clear_solar_run()
     if not h.enabled:
@@ -328,7 +358,7 @@ def adjust(config: RuleParameters, home: HomeInput, state: CachedState) -> Adjus
         return AdjustResult(HomeOutput.NO_CHANGE, R_NO_CHANGE)
 
     if h.auto and not h.cooling_enabled and h.aircon_mode in (AirconMode.COOL, AirconMode.DRY):
-        return _stop(config, h, state, R_COOLING_DISABLED)
+        return _stop(config, h, state, R_COOLING_DISABLED, immediate=True)
     if (
         h.auto
         and h.aircon_mode in (AirconMode.COOL, AirconMode.DRY)
@@ -338,12 +368,9 @@ def adjust(config: RuleParameters, home: HomeInput, state: CachedState) -> Adjus
         and h.temperature <= _automatic_target(config, h)
     ):
         return _stop(config, h, state, R_TARGET_REACHED)
-    if h.aircon_mode is AirconMode.OFF and h.now < state.reactivate_at:
-        return AdjustResult(HomeOutput.NO_CHANGE, R_REACTIVATE_WAIT)
-
     target = _evaluate_target_mode(config, h)
     occupancy_allows_start = not h.only_cool_when_home or h.someone_home is True
-    if (
+    start_ready = (
         h.aircon_mode is AirconMode.OFF
         and h.cooling_enabled
         and h.battery_discharge <= 0
@@ -354,7 +381,12 @@ def adjust(config: RuleParameters, home: HomeInput, state: CachedState) -> Adjus
         and h.temperature >= config.temperature_threshold
         and target.output is not None
         and occupancy_allows_start
-    ):
+    )
+    if h.aircon_mode is AirconMode.OFF and h.now < state.reactivate_at:
+        if start_ready and target.output is not None:
+            state.defer_action(target.output, target.reason)
+        return AdjustResult(HomeOutput.NO_CHANGE, R_REACTIVATE_WAIT)
+    if start_ready and target.output is not None:
         state.tolerated = 0
         state.solar_run_eligible = True
         return AdjustResult(target.output, target.reason)

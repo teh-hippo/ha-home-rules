@@ -412,6 +412,7 @@ async def test_solar_only_cooling_stops_at_target_and_restarts_at_threshold(hass
     assert coordinator.data.adjustment is HomeOutput.NO_CHANGE
     assert not stops
 
+    freezer.tick(timedelta(minutes=coordinator.parameters.reactivate_delay))
     hass.states.async_set("sensor.temperature", "22", {"unit_of_measurement": "°C"})
     await coordinator.async_run_evaluation("manual")
     assert len(stops) == 1
@@ -440,6 +441,8 @@ async def test_monitor_off_recommendation_does_not_create_manual_timer(coord_fac
     coordinator.stop_at_comfort_temperature = True
     coordinator._auto_mode = True
     coordinator._session.last = HomeOutput.DRY
+    protection_deadline = 9999999999.0
+    coordinator._session.reactivate_at = protection_deadline
 
     await coordinator.async_run_evaluation("poll")
     await coordinator.async_run_evaluation("poll")
@@ -447,6 +450,7 @@ async def test_monitor_off_recommendation_does_not_create_manual_timer(coord_fac
     assert coordinator.data.adjustment is HomeOutput.OFF
     assert coordinator.data.auto_mode
     assert coordinator.data.timer_finishes_at is None
+    assert coordinator._session.reactivate_at == protection_deadline
 
 
 async def test_solar_recovery_does_not_take_over_manual_cooling(hass, coord_factory, freezer) -> None:
@@ -615,6 +619,7 @@ async def test_solar_run_on_expiry_waits_for_next_poll(hass, coord_factory) -> N
     await coordinator.async_run_evaluation("poll")
     hass.states.async_set("climate.test", "cool")
     await hass.async_block_till_done()
+    coordinator._session.reactivate_at = 0
     hass.states.async_set("sensor.generation", "0", {"unit_of_measurement": "W"})
     await coordinator.async_run_evaluation("poll")
     await asyncio.sleep(0.15)

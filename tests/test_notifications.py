@@ -414,6 +414,82 @@ async def test_comfort_prompt_waits_for_minimum_off_time(hass, coord_factory, fr
     assert len([call for call in calls if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_COMFORT]) == 1
 
 
+async def test_departure_defers_stop_and_rechecks_at_short_cycle_deadline(
+    hass, coord_factory, freezer, virtual_climates
+) -> None:
+    from datetime import timedelta
+
+    from homeassistant.components.climate import HVACMode
+    from homeassistant.util import dt as dt_util
+    from pytest_homeassistant.common import async_mock_service
+
+    from custom_components.home_rules.const import (
+        CONF_COMFORT_NOTIFICATION_SERVICE,
+        NOTIFICATION_TAG_PENDING,
+        ControlMode,
+    )
+    from custom_components.home_rules.rules import HomeOutput
+
+    calls = async_mock_service(hass, "notify", "family")
+    (climate,) = await virtual_climates()
+    hass.states.async_set("zone.home", "1")
+    coordinator = await coord_factory(
+        climate_entity=climate.entity_id,
+        options={CONF_COMFORT_NOTIFICATION_SERVICE: "notify.family"},
+    )
+    coordinator.only_cool_when_home = True
+    coordinator._session.reactivate_at = 0
+    await coordinator.async_set_mode(ControlMode.AUTOMATIC)
+    await coordinator.async_run_evaluation("startup")
+    await hass.async_block_till_done()
+    assert hass.states.get(climate.entity_id).state == HVACMode.COOL, {
+        "reason": coordinator.last_evaluation["reason"],
+        "reactivate_at": coordinator._session.reactivate_at,
+        "now": dt_util.utcnow().timestamp(),
+    }
+
+    hass.states.async_set("zone.home", "0")
+    await hass.async_block_till_done()
+    assert hass.states.get(climate.entity_id).state == HVACMode.COOL
+    assert coordinator.last_evaluation["adjustment"] == HomeOutput.NO_CHANGE.value
+    pending_action = coordinator._session.pending_action
+    assert pending_action is HomeOutput.OFF
+    pending = [
+        call
+        for call in calls
+        if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_PENDING
+        and call.data.get("title") == "Aircon off pending"
+    ]
+    assert len(pending) == 1
+
+    hass.states.async_set("zone.home", "1")
+    await hass.async_block_till_done()
+    pending_action = coordinator._session.pending_action
+    assert pending_action is None
+    assert any(
+        call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_PENDING
+        and call.data.get("message") == "clear_notification"
+        for call in calls
+    )
+
+    hass.states.async_set("zone.home", "0")
+    await hass.async_block_till_done()
+    pending_action = coordinator._session.pending_action
+    assert pending_action is HomeOutput.OFF
+    freezer.tick(timedelta(minutes=coordinator.parameters.reactivate_delay))
+    coordinator._async_handle_pending_action(dt_util.utcnow())
+    await hass.async_block_till_done()
+    assert hass.states.get(climate.entity_id).state == HVACMode.OFF
+    assert coordinator.last_evaluation["adjustment"] == HomeOutput.OFF.value
+    pending_action = coordinator._session.pending_action
+    assert pending_action is None
+    assert any(
+        call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_PENDING
+        and call.data.get("message") == "clear_notification"
+        for call in calls
+    )
+
+
 async def test_live_activity_uses_one_countdown_and_clears_at_off(hass, coord_factory, virtual_climates) -> None:
     from homeassistant.components.climate import HVACMode
     from pytest_homeassistant.common import async_mock_service
@@ -756,7 +832,7 @@ async def test_timer_completion_stays_for_five_minutes_before_clear(
         "climate", "set_hvac_mode", {"entity_id": climate.entity_id, "hvac_mode": HVACMode.COOL}, blocking=True
     )
     await hass.async_block_till_done()
-    freezer.tick(timedelta(minutes=1))
+    freezer.tick(timedelta(minutes=coordinator.parameters.reactivate_delay))
     await coordinator.async_run_evaluation("poll")
     await hass.async_block_till_done()
 
@@ -807,6 +883,7 @@ async def test_automatic_target_alert_is_optional_information_only(
     coordinator.automatic_target_notifications = notify
     await coordinator.async_set_mode(ControlMode.AUTOMATIC)
     await coordinator.async_run_evaluation("poll")
+    coordinator._session.reactivate_at = 0
     hass.states.async_set("sensor.temperature", "22", {"unit_of_measurement": "°C"})
     await coordinator.async_run_evaluation("poll")
 

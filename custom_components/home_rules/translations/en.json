@@ -59,7 +59,7 @@
           "generation_cool_threshold": "Cool threshold (W)",
           "generation_dry_threshold": "Dry threshold (W)",
           "grid_usage_delay": "Paid-power tolerance (evaluations)",
-          "reactivate_delay_minutes": "Minimum off time (minutes)",
+          "reactivate_delay_minutes": "Minimum time between on/off changes (minutes)",
           "solar_run_on_minutes": "Solar run-on allowance (minutes)",
           "smoothing_window": "Smoothing window (evaluations)",
           "grid_invert": "Grid sensor reports export as positive (invert sign)",

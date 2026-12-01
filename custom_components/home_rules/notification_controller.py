@@ -37,6 +37,9 @@ class NotificationController:
         self.target_notified = False
         self.manual_target_armed = False
         self.comfort_action_pending = False
+        self.pending_action_notification: str | None = None
+        self.pending_action_notification_at: float = 0.0
+        self.pending_action_notification_service: str | None = None
 
     def restore(self, stored: Mapping[str, Any], legacy_service: str) -> None:
         self.comfort_prompt_sent = bool(stored.get("comfort_prompt_sent", False))
@@ -55,6 +58,9 @@ class NotificationController:
         self.target_notified = bool(stored.get("target_notified", stored.get("timer_target_notified", False)))
         self.manual_target_armed = bool(stored.get("manual_target_armed", False))
         self.comfort_action_pending = bool(stored.get("comfort_action_pending", False))
+        self.pending_action_notification = stored.get("pending_action_notification")
+        self.pending_action_notification_at = float(stored.get("pending_action_notification_at", 0))
+        self.pending_action_notification_service = stored.get("pending_action_notification_service")
         if self.comfort_prompt_sent and self.comfort_prompt_service is None: self.comfort_prompt_service = legacy_service
         if self.live_activity_active and self.live_activity_service is None: self.live_activity_service = legacy_service
 
@@ -80,6 +86,9 @@ class NotificationController:
             "target_notified": self.target_notified,
             "manual_target_armed": self.manual_target_armed,
             "comfort_action_pending": self.comfort_action_pending,
+            "pending_action_notification": self.pending_action_notification,
+            "pending_action_notification_at": self.pending_action_notification_at,
+            "pending_action_notification_service": self.pending_action_notification_service,
         }
 
     async def shutdown(self) -> None:
@@ -395,6 +404,37 @@ class NotificationController:
             },
         }, service)
         if sent: self.comfort_prompt_sent = True; self.comfort_prompt_service = service
+
+    async def sync_pending_action(self) -> None:
+        session = self.coordinator._session
+        action, deadline = session.pending_action, session.pending_at
+        service = self.comfort_service
+        if action is None or deadline <= 0 or not service:
+            if self.pending_action_notification is not None and await self.clear(
+                c.NOTIFICATION_TAG_PENDING,
+                service=self.pending_action_notification_service or service,
+            ):
+                self.pending_action_notification = None
+                self.pending_action_notification_at = 0.0
+                self.pending_action_notification_service = None
+            return
+        action_name = action.value
+        if self.pending_action_notification == action_name and self.pending_action_notification_at == deadline and self.pending_action_notification_service == service: return
+        when = dt_util.as_local(dt_util.utc_from_timestamp(deadline))
+        state = "off" if action is HomeOutput.OFF else action_name.lower()
+        sent = await self.send({
+            "title": f"Aircon {state} pending",
+            "message": f"Home Rules will set the aircon to {state} at {when:%H:%M} if the current conditions remain.  Waiting for the minimum time between on/off changes.",
+            "data": {
+                "tag": c.NOTIFICATION_TAG_PENDING,
+                "silent": self.pending_action_notification is not None,
+                "notification_icon": "mdi:air-conditioner",
+            },
+        }, service)
+        if sent:
+            self.pending_action_notification = action_name
+            self.pending_action_notification_at = deadline
+            self.pending_action_notification_service = service
 
     async def maybe_notify_target(self, home: HomeInput, adjustment: HomeOutput, params: RuleParameters) -> None:
         if self.target_notified or home.aircon_mode not in (AirconMode.COOL, AirconMode.DRY): return

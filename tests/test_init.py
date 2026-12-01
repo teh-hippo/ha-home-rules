@@ -19,6 +19,19 @@ async def test_setup_and_unload_entry(hass, mock_entry) -> None:
     assert mock_entry.state == ConfigEntryState.NOT_LOADED
 
 
+async def test_migration_enforces_minimum_aircon_change_gap(hass, mock_entry) -> None:
+    from custom_components.home_rules.const import CONF_REACTIVATE_DELAY_MINUTES, DEFAULT_REACTIVATE_DELAY_MINUTES
+
+    hass.config_entries.async_update_entry(
+        mock_entry,
+        options={CONF_REACTIVATE_DELAY_MINUTES: 10},
+    )
+
+    assert await hass.config_entries.async_setup(mock_entry.entry_id)
+    await hass.async_block_till_done()
+    assert mock_entry.options[CONF_REACTIVATE_DELAY_MINUTES] == DEFAULT_REACTIVATE_DELAY_MINUTES
+
+
 async def test_dehumidifier_tank_full_repair_follows_sensor(hass, mock_entry) -> None:
     from homeassistant.helpers import issue_registry as ir
 
@@ -278,11 +291,11 @@ async def test_legacy_reactivation_counts_migrate_to_elapsed_time(hass, mock_ent
         "version": STORAGE_VERSION,
         "data": {"session": {"last": "Off", "reactivate_delay": 2}},
     }
-    expected_deadline = dt_util.utcnow().timestamp() + 600
+    expected_deadline = dt_util.utcnow().timestamp() + 900
     assert await hass.config_entries.async_setup(mock_entry.entry_id)
     await hass.async_block_till_done()
     assert "reactivate_delay" not in mock_entry.options
     assert mock_entry.options[CONF_REACTIVATE_DELAY_MINUTES] == 15
     assert mock_entry.runtime_data._last_record["reason"] == R_REACTIVATE_WAIT
-    assert mock_entry.runtime_data._session.reactivate_at == expected_deadline
+    assert mock_entry.runtime_data._session.reactivate_at == pytest.approx(expected_deadline, abs=0.1)
     assert "reactivate_delay" not in hass_storage[storage_key]["data"]["session"]
