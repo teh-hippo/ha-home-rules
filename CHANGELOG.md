@@ -1,6 +1,14 @@
 # CHANGELOG
 
 
+## v4.12.11 (2026-12-01)
+
+### Bug Fixes
+
+- Retry stale aircon notification cleanup
+  ([`375eb20`](https://github.com/teh-hippo/ha-home-rules/commit/375eb20fbf342c485551cc48edea3d5a9e2ddf69))
+
+
 ## v4.12.10 (2026-12-01)
 
 ### Bug Fixes
