@@ -1,6 +1,14 @@
 # CHANGELOG
 
 
+## v4.12.13 (2026-12-01)
+
+### Bug Fixes
+
+- Remove unrelated dehumidifier repair
+  ([`29cd609`](https://github.com/teh-hippo/ha-home-rules/commit/29cd6099843a8e6f148f9ce3247bce6828a0f060))
+
+
 ## v4.12.12 (2026-12-01)
 
 ### Bug Fixes
