@@ -129,12 +129,6 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         pending_action: HomeOutput | None = None
         with suppress(TypeError, ValueError): pending_action = HomeOutput(session["pending_action"]) if session.get("pending_action") else None
         self._session = CachedState(reactivate_at=float(session.get("reactivate_at", dt_util.utcnow().timestamp() + legacy_delay if legacy_delay else 0)), tolerated=int(session.get("tolerated", 0)), last=HomeOutput(last) if last else None, failed_to_change=int(session.get("failed_to_change", 0)), solar_run_eligible=bool(session.get("solar_run_eligible", False)), solar_lost_at=session.get("solar_lost_at"), solar_recovered_at=session.get("solar_recovered_at"), manual_seen_home=bool(session.get("manual_seen_home", False)), pending_action=pending_action, pending_at=float(session.get("pending_at", 0)), pending_reason=session.get("pending_reason"))
-        climate = self.hass.states.get(self._inputs.entity_id(c.CONF_CLIMATE_ENTITY_ID))
-        if session and climate is not None and climate.state not in (STATE_UNKNOWN, STATE_UNAVAILABLE):
-            self._session.reactivate_at = max(
-                self._session.reactivate_at,
-                climate.last_changed.timestamp() + self.parameters.reactivate_delay * 60,
-            )
         self._auto_mode, self._last_changed = bool(stored.get("auto_mode", False)), stored.get("last_changed")
         self._recent = deque(stored.get("recent_evaluations", []), maxlen=c.MAX_RECENT_EVALUATIONS)
         self._aircon_timer_finishes_at = dt_util.parse_datetime(str(v)) if (v := stored.get("aircon_timer_finishes_at")) else None

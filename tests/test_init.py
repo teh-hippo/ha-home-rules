@@ -291,7 +291,7 @@ async def test_legacy_reactivation_counts_migrate_to_elapsed_time(hass, mock_ent
         "version": STORAGE_VERSION,
         "data": {"session": {"last": "Off", "reactivate_delay": 2}},
     }
-    expected_deadline = dt_util.utcnow().timestamp() + 900
+    expected_deadline = dt_util.utcnow().timestamp() + 600
     assert await hass.config_entries.async_setup(mock_entry.entry_id)
     await hass.async_block_till_done()
     assert "reactivate_delay" not in mock_entry.options

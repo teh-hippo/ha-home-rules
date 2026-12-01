@@ -527,6 +527,8 @@ async def test_manual_off_cooldown_survives_extra_evaluations_and_reload(
     assert len(starts) == 1
     await coordinator.async_shutdown()
 
+    hass.states.async_set("climate.test", "off")
+    await hass.async_block_till_done()
     restored = HomeRulesCoordinator(hass, coordinator.config_entry)
     try:
         await restored.async_initialize()
