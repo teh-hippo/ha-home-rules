@@ -1,6 +1,14 @@
 # CHANGELOG
 
 
+## v4.12.12 (2026-12-01)
+
+### Bug Fixes
+
+- Periodically reconcile aircon live activity
+  ([`71394ca`](https://github.com/teh-hippo/ha-home-rules/commit/71394ca43b2806c9a484812f0e4f7c735f54d6f1))
+
+
 ## v4.12.11 (2026-12-01)
 
 ### Bug Fixes
