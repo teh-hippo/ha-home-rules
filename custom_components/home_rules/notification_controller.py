@@ -40,6 +40,7 @@ class NotificationController:
         self.pending_action_notification: str | None = None
         self.pending_action_notification_at: float = 0.0
         self.pending_action_notification_service: str | None = None
+        self.startup_notification_cleanup_pending = False
 
     def restore(self, stored: Mapping[str, Any], legacy_service: str) -> None:
         self.comfort_prompt_sent = bool(stored.get("comfort_prompt_sent", False))
@@ -61,6 +62,10 @@ class NotificationController:
         self.pending_action_notification = stored.get("pending_action_notification")
         self.pending_action_notification_at = float(stored.get("pending_action_notification_at", 0))
         self.pending_action_notification_service = stored.get("pending_action_notification_service")
+        self.startup_notification_cleanup_pending = bool(
+            stored.get("live_activity_service")
+            or stored.get("full_status_title")
+        )
         if self.comfort_prompt_sent and self.comfort_prompt_service is None: self.comfort_prompt_service = legacy_service
         if self.live_activity_active and self.live_activity_service is None: self.live_activity_service = legacy_service
 
@@ -128,6 +133,14 @@ class NotificationController:
     async def sync_live_activity(self, home: HomeInput, timer: datetime | None) -> None:
         if timer is None:
             service = self.live_activity_service or self.comfort_service
+            if self.startup_notification_cleanup_pending and home.aircon_mode is AirconMode.OFF:
+                services = dict.fromkeys(
+                    filter(None, (service, self.comfort_service, *self.full_status_services))
+                )
+                cleared = True
+                for recipient in services:
+                    cleared = await self.clear(c.NOTIFICATION_TAG_TIMER, service=recipient) and cleared
+                self.startup_notification_cleanup_pending = not cleared
             if self.aircon_timer_completion_pending and home.aircon_mode is not AirconMode.OFF: return
             if self.aircon_timer_completion_pending and home.aircon_mode is AirconMode.OFF:
                 self.aircon_timer_completion_pending = False

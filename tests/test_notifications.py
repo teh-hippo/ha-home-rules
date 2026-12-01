@@ -54,6 +54,43 @@ async def test_manual_comfort_alert_is_information_only_and_survives_reload(hass
         await restored.async_shutdown()
 
 
+async def test_restart_retries_clear_for_previously_used_inactive_timer_tag(hass, coord_factory) -> None:
+    from pytest_homeassistant.common import async_mock_service
+
+    from custom_components.home_rules.const import (
+        CONF_NOTIFICATION_SERVICE,
+        NOTIFICATION_TAG_TIMER,
+    )
+    from custom_components.home_rules.coordinator import HomeRulesCoordinator
+
+    calls = async_mock_service(hass, "notify", "mobile_app_test")
+    coordinator = await coord_factory(
+        climate="off",
+        options={CONF_NOTIFICATION_SERVICE: "notify.mobile_app_test"},
+    )
+    coordinator._notifications.live_activity_service = "notify.mobile_app_test"
+    await coordinator._save_state()
+    await coordinator.async_shutdown()
+
+    restored = HomeRulesCoordinator(hass, coordinator.config_entry)
+    try:
+        await restored.async_initialize()
+        await restored.async_run_evaluation("restart")
+        clears = [
+            call
+            for call in calls
+            if call.data
+            == {
+                "message": "clear_notification",
+                "data": {"tag": NOTIFICATION_TAG_TIMER},
+            }
+        ]
+        assert len(clears) == 1
+        assert not restored._notifications.startup_notification_cleanup_pending
+    finally:
+        await restored.async_shutdown()
+
+
 async def test_failed_manual_comfort_alert_is_retried_without_changing_deadline(hass, coord_factory) -> None:
     from homeassistant.exceptions import HomeAssistantError
 
