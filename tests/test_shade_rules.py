@@ -63,8 +63,8 @@ def test_evening_arc_leaves_backyard_curtain_unchanged() -> None:
     assert (result.morning_position, result.afternoon_position) == (None, None)
 
 
-def test_night_closes_both_curtains() -> None:
+def test_night_leaves_curtains_for_dawn_night_automation() -> None:
     result = shade(_input(sun_above_horizon=False))
 
     assert result.phase is ShadePhase.NIGHT
-    assert (result.morning_position, result.afternoon_position) == (0, 0)
+    assert (result.morning_position, result.afternoon_position) == (None, None)

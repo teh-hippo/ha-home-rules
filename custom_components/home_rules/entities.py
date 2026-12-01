@@ -23,7 +23,7 @@ from . import const as c
 from .coordinator import HomeRulesConfigEntry, HomeRulesCoordinator
 
 _DIAG, _CONF, _TS, _DUR = EntityCategory.DIAGNOSTIC, EntityCategory.CONFIG, SensorDeviceClass.TIMESTAMP, SensorDeviceClass.DURATION
-_RECENT_DECISION_FIELDS = ("time", "trigger", "current", "adjustment", "mode", "reason", "raw_generation", "smoothed_generation", "grid_usage", "temperature", "humidity", "battery_discharge", "battery_soc", "someone_home", "solar_forecast_recovery", "shade_phase", "shade_decision", "shade_manual_override", "shade_room_in_use")
+_RECENT_DECISION_FIELDS = ("time", "trigger", "current", "adjustment", "mode", "reason", "raw_generation", "smoothed_generation", "grid_usage", "temperature", "humidity", "battery_discharge", "battery_soc", "someone_home", "solar_forecast_recovery", "shade_phase", "shade_decision", "shade_manual_override", "shade_room_in_use", "shade_owned_closed", "shade_restore_prompt", "shade_restore_prompt_expires_at")
 type Entry = HomeRulesConfigEntry
 type Coord = HomeRulesCoordinator
 _ENTITY_IDS = {"mode": f"sensor.{c.DOMAIN}_mode", "adjustment": f"sensor.{c.DOMAIN}_action", "timer_finishes_at": f"sensor.{c.DOMAIN}_timer_countdown", "temperature_cool": f"number.{c.DOMAIN}_cool_setpoint", "temperature_threshold": f"number.{c.DOMAIN}_temperature_threshold", c.CONF_STOP_AT_COMFORT_TEMPERATURE: f"switch.{c.DOMAIN}_{c.CONF_STOP_AT_COMFORT_TEMPERATURE}", c.CONF_SHADE_ENABLED: f"switch.{c.DOMAIN}_{c.CONF_SHADE_ENABLED}", "power_policy": f"select.{c.DOMAIN}_power_policy"}

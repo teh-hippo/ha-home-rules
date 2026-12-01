@@ -40,20 +40,23 @@ Switch to **Automatic** once you are happy with decisions and want the integrati
 **Automatic Sun Shading** is a separate opt-in switch (`switch.home_rules_automatic_sun_shading`).
 In options, the **Solar Shading** section selects the morning curtain, afternoon curtain, and optional in-use media player.
 Choose the media player that remains active for the room's TV/output path, such as the soundbar or TV integration rather than an input device such as an Apple TV.
-Home Rules closes the morning curtain when the configured Sun arc arrives, hands shading to the afternoon curtain after the configured overlap, then stops changing the curtains at the Evening Sun Arc.
-Neutral, dawn, and evening phases leave curtain positions as-is; the morning curtain opens automatically only during the afternoon handoff.
+Home Rules handles the daylight shade cycle directly.
+It closes the morning curtain when the configured Sun arc arrives, hands shading to the afternoon curtain after the configured overlap, then restores every curtain it closed when the Evening Sun Arc is crossed.
+Neutral phases and the dawn/night boundaries leave curtain positions as-is; the separate curtain automation remains responsible for dawn opening and night closing.
+Changing an arc schedules the next genuine boundary crossing but does not replay a boundary that is already in the past.
 
 The **Morning Sun Arc** and **Afternoon Sun Arc** entities show the matching local time for today.
 Setting either time recalibrates the stored Sun direction using today's `sun.sun` geometry, so the displayed time changes naturally through the year.
 The advanced azimuth and elevation are retained in entity diagnostics rather than exposed as the primary controls.
 **Afternoon Shade Overlap** controls how long both curtains stay closed during the hand-off.
-**Evening Sun Arc** controls when the afternoon curtain opens again; it defaults to today's Sun geometry at approximately 17:00.
+**Evening Sun Arc** controls when Home Rules restores curtains it closed for daylight shading; it defaults to today's Sun geometry at approximately 17:00.
 
 If the configured media player is not Off, an automatic curtain move is deferred.
-Home Rules listens for the player turning Off and reapplies the current shade state automatically.
+Home Rules listens for the player turning Off and reapplies active closing states automatically.
 TV shutdown scripts can call `home_rules.apply_shade` explicitly when no state transition listener is available.
 Manual curtain changes, including remote-control changes while the room is active, are retained until the next Sun phase.
-The Home Comfort Live Activity only recommends an active shade-closing action; it does not recommend optional opening or any curtain action while the room is in use.
+At the evening boundary, manually closed curtains and curtains blocked by room use remain as-is and are listed in one Home Comfort Live Activity recommendation for 15 minutes.
+The evening restore is not retried by later polls or when the room becomes unused.
 
 **Automatic Power Use** is a separate selector (`select.home_rules_power_policy`):
 

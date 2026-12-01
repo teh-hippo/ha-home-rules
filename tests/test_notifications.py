@@ -778,6 +778,119 @@ async def test_full_status_activity_omits_normal_solar_shade(hass, coord_factory
     assert full == []
 
 
+async def test_evening_restore_live_activity_expires_after_fifteen_minutes(hass, coord_factory, freezer) -> None:
+    from datetime import timedelta
+
+    from homeassistant.util import dt as dt_util
+    from pytest_homeassistant.common import async_mock_service
+
+    from custom_components.home_rules.const import (
+        CONF_FULL_STATUS_NOTIFICATION_SERVICES,
+        CONF_SHADE_AFTERNOON_COVER_ENTITY_ID,
+        CONF_SHADE_ENABLED,
+        CONF_SHADE_MORNING_COVER_ENTITY_ID,
+        CONF_SHADE_ROOM_IN_USE_ENTITY_ID,
+        NOTIFICATION_TAG_TIMER,
+        ControlMode,
+    )
+
+    hass.states.async_set("sun.sun", "above_horizon", {"azimuth": 264, "elevation": 20, "rising": False})
+    hass.states.async_set("cover.verandah", "open", {"current_position": 100, "friendly_name": "Verandah"})
+    hass.states.async_set("cover.backyard", "closed", {"current_position": 0, "friendly_name": "Backyard"})
+    hass.states.async_set("media_player.sun_room", "off")
+    hippo = async_mock_service(hass, "notify", "mobile_app_hippo16s")
+    async_mock_service(hass, "cover", "set_cover_position")
+    coordinator = await coord_factory(
+        options={
+            CONF_SHADE_MORNING_COVER_ENTITY_ID: "cover.verandah",
+            CONF_SHADE_AFTERNOON_COVER_ENTITY_ID: "cover.backyard",
+            CONF_SHADE_ROOM_IN_USE_ENTITY_ID: "media_player.sun_room",
+            CONF_FULL_STATUS_NOTIFICATION_SERVICES: ["notify.mobile_app_hippo16s"],
+        }
+    )
+    await coordinator.async_set_mode(ControlMode.AUTOMATIC)
+    await coordinator.async_set_control(CONF_SHADE_ENABLED, True)
+    coordinator._shade.observed_phase = "afternoon"
+    coordinator._shade.observed_phase_at = dt_util.utcnow().timestamp()
+
+    await coordinator.async_run_shade_evaluation("state:sun.sun")
+
+    updates = [
+        call
+        for call in hippo
+        if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_TIMER
+        and call.data.get("message") != "clear_notification"
+    ]
+    assert len(updates) == 1
+    assert updates[0].data["message"] == "Recommend: Open Backyard"
+    assert updates[0].data["data"]["silent"] is False
+
+    freezer.tick(delta=timedelta(minutes=16))
+    await coordinator.async_run_shade_evaluation("shade_prompt_expiry")
+
+    assert coordinator._shade.recommendation() is None
+    assert any(
+        call.data.get("message") == "clear_notification"
+        and call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_TIMER
+        for call in hippo
+    )
+
+
+async def test_evening_restore_live_activity_resumes_silently_after_restart(hass, coord_factory) -> None:
+    from homeassistant.util import dt as dt_util
+    from pytest_homeassistant.common import async_mock_service
+
+    from custom_components.home_rules.const import (
+        CONF_FULL_STATUS_NOTIFICATION_SERVICES,
+        CONF_SHADE_AFTERNOON_COVER_ENTITY_ID,
+        CONF_SHADE_ENABLED,
+        CONF_SHADE_MORNING_COVER_ENTITY_ID,
+        CONF_SHADE_ROOM_IN_USE_ENTITY_ID,
+        NOTIFICATION_TAG_TIMER,
+        ControlMode,
+    )
+    from custom_components.home_rules.coordinator import HomeRulesCoordinator
+
+    hass.states.async_set("sun.sun", "above_horizon", {"azimuth": 264, "elevation": 20, "rising": False})
+    hass.states.async_set("cover.verandah", "open", {"current_position": 100, "friendly_name": "Verandah"})
+    hass.states.async_set("cover.backyard", "closed", {"current_position": 0, "friendly_name": "Backyard"})
+    hass.states.async_set("media_player.sun_room", "off")
+    hippo = async_mock_service(hass, "notify", "mobile_app_hippo16s")
+    async_mock_service(hass, "cover", "set_cover_position")
+    coordinator = await coord_factory(
+        options={
+            CONF_SHADE_MORNING_COVER_ENTITY_ID: "cover.verandah",
+            CONF_SHADE_AFTERNOON_COVER_ENTITY_ID: "cover.backyard",
+            CONF_SHADE_ROOM_IN_USE_ENTITY_ID: "media_player.sun_room",
+            CONF_FULL_STATUS_NOTIFICATION_SERVICES: ["notify.mobile_app_hippo16s"],
+        }
+    )
+    await coordinator.async_set_mode(ControlMode.AUTOMATIC)
+    await coordinator.async_set_control(CONF_SHADE_ENABLED, True)
+    coordinator._shade.observed_phase = "afternoon"
+    coordinator._shade.observed_phase_at = dt_util.utcnow().timestamp()
+    await coordinator.async_run_shade_evaluation("state:sun.sun")
+    await coordinator.async_shutdown()
+    hippo.clear()
+
+    restored = HomeRulesCoordinator(hass, coordinator.config_entry)
+    try:
+        await restored.async_initialize()
+        await restored.async_run_shade_evaluation("restart")
+
+        updates = [
+            call
+            for call in hippo
+            if call.data.get("data", {}).get("tag") == NOTIFICATION_TAG_TIMER
+            and call.data.get("message") != "clear_notification"
+        ]
+        assert len(updates) == 1
+        assert updates[0].data["message"] == "Recommend: Open Backyard"
+        assert updates[0].data["data"]["silent"] is True
+    finally:
+        await restored.async_shutdown()
+
+
 async def test_live_activity_uses_low_battery_glyph(hass, coord_factory, virtual_climates) -> None:
     from pytest_homeassistant.common import async_mock_service
 

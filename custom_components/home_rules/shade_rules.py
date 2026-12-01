@@ -56,7 +56,7 @@ def shade(params: ShadeInput) -> ShadeResult:
     ):
         return ShadeResult(ShadePhase.UNAVAILABLE, "Sun position unavailable", None, None)
     if not params.sun_above_horizon:
-        return ShadeResult(ShadePhase.NIGHT, "Sun below horizon", 0, 0)
+        return ShadeResult(ShadePhase.NIGHT, "Sun below horizon; dawn/night automation owns curtains", None, None)
 
     if params.sun_rising:
         phase = (

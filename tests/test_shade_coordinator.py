@@ -91,20 +91,15 @@ async def test_deferred_shade_live_activity_clears_when_covers_match(hass, coord
     )
     notifications = async_mock_service(hass, "notify", "hippo")
     async_mock_service(hass, "cover", "set_cover_position")
-    hass.states.async_set(
-        "sun.sun",
-        "below_horizon",
-        {"azimuth": 120, "elevation": -20, "rising": False},
-    )
+    hass.states.async_set("sun.sun", "above_horizon", {"azimuth": 80, "elevation": 50, "rising": True})
     await hass.async_block_till_done()
-    coordinator._shade.manual_override_phase = "night"
+    coordinator._shade.manual_override_phase = "morning"
 
     await coordinator.async_run_shade_evaluation("test")
-    assert any("Recommend: Close both curtains" in call.data["message"] for call in notifications)
+    assert any("Recommend: Close the verandah curtain" in call.data["message"] for call in notifications)
 
     notifications.clear()
     hass.states.async_set("cover.verandah", "closed", {"current_position": 0})
-    hass.states.async_set("cover.backyard", "closed", {"current_position": 0})
     await coordinator.async_run_shade_evaluation("test")
 
     assert coordinator._shade.recommendation() is None
@@ -125,15 +120,11 @@ async def test_room_in_use_suppresses_shade_live_activity(hass, coord_factory) -
     )
     notifications = async_mock_service(hass, "notify", "hippo")
     async_mock_service(hass, "cover", "set_cover_position")
-    hass.states.async_set(
-        "sun.sun",
-        "below_horizon",
-        {"azimuth": 120, "elevation": -20, "rising": False},
-    )
+    hass.states.async_set("sun.sun", "above_horizon", {"azimuth": 80, "elevation": 50, "rising": True})
     await hass.async_block_till_done()
-    coordinator._shade.manual_override_phase = "night"
+    coordinator._shade.manual_override_phase = "morning"
     await coordinator.async_run_shade_evaluation("test")
-    assert any("Recommend: Close both curtains" in call.data["message"] for call in notifications)
+    assert any("Recommend: Close the verandah curtain" in call.data["message"] for call in notifications)
 
     notifications.clear()
     hass.states.async_set("media_player.sun_room", "playing")
@@ -248,6 +239,172 @@ async def test_evening_arc_leaves_curtains_as_is(hass, coord_factory) -> None:
 
     assert calls == []
     assert coordinator.shade_phase.value == "evening"
+
+
+async def test_evening_crossing_restores_all_home_rules_owned_covers(hass, coord_factory) -> None:
+    from pytest_homeassistant.common import async_mock_service
+
+    coordinator = await _automatic_shade(hass, coord_factory)
+    calls = async_mock_service(hass, "cover", "set_cover_position")
+    hass.states.async_set("cover.verandah", "closed", {"current_position": 0})
+    hass.states.async_set("cover.backyard", "closed", {"current_position": 0})
+    await hass.async_block_till_done()
+    coordinator._shade.manual_override_phase = None
+    coordinator._shade.observed_phase = "afternoon"
+    coordinator._shade.observed_phase_at = dt_util.utcnow().timestamp()
+    coordinator._shade.owned_closed_covers = {
+        "cover.verandah": {"phase": "morning", "closed_at": dt_util.utcnow().timestamp()},
+        "cover.backyard": {"phase": "afternoon", "closed_at": dt_util.utcnow().timestamp()},
+    }
+    calls.clear()
+
+    hass.states.async_set(
+        "sun.sun",
+        "above_horizon",
+        {"azimuth": 264, "elevation": 20, "rising": False},
+    )
+    await hass.async_block_till_done()
+
+    assert [call.data for call in calls] == [
+        {"entity_id": "cover.verandah", "position": 100},
+        {"entity_id": "cover.backyard", "position": 100},
+    ]
+    assert coordinator._shade.handled_evening_transition == f"{dt_util.now().date().isoformat()}:evening"
+
+
+async def test_evening_crossing_cancels_pending_home_rules_close(hass, coord_factory) -> None:
+    from pytest_homeassistant.common import async_mock_service
+
+    coordinator = await _automatic_shade(hass, coord_factory)
+    calls = async_mock_service(hass, "cover", "set_cover_position")
+    coordinator._shade.observed_phase = "afternoon"
+    coordinator._shade.observed_phase_at = dt_util.utcnow().timestamp()
+    coordinator._shade.expected_positions["cover.backyard"] = (
+        0,
+        dt_util.utcnow().timestamp() + 120,
+        "afternoon",
+    )
+    calls.clear()
+
+    hass.states.async_set(
+        "sun.sun",
+        "above_horizon",
+        {"azimuth": 264, "elevation": 20, "rising": False},
+    )
+    await hass.async_block_till_done()
+
+    assert [call.data for call in calls] == [
+        {"entity_id": "cover.backyard", "position": 100},
+    ]
+
+
+async def test_evening_crossing_preserves_manual_close_and_prompts_once(hass, coord_factory) -> None:
+    from pytest_homeassistant.common import async_mock_service
+
+    coordinator = await _automatic_shade(hass, coord_factory)
+    calls = async_mock_service(hass, "cover", "set_cover_position")
+    hass.states.async_set("cover.backyard", "closed", {"current_position": 0, "friendly_name": "Backyard"})
+    await hass.async_block_till_done()
+    coordinator._shade.manual_override_phase = None
+    coordinator._shade.observed_phase = "afternoon"
+    coordinator._shade.observed_phase_at = dt_util.utcnow().timestamp()
+    coordinator._shade.expected_positions.clear()
+    calls.clear()
+
+    hass.states.async_set(
+        "sun.sun",
+        "above_horizon",
+        {"azimuth": 264, "elevation": 20, "rising": False},
+    )
+    await hass.async_block_till_done()
+
+    assert calls == []
+    assert coordinator.shade_phase.value == "deferred"
+    assert coordinator._shade.recommendation() == "Recommend: Open Backyard"
+    await coordinator.async_run_shade_evaluation("poll")
+    assert calls == []
+
+
+async def test_evening_crossing_defers_in_use_room_without_late_retry(hass, coord_factory) -> None:
+    from pytest_homeassistant.common import async_mock_service
+
+    coordinator = await _automatic_shade(hass, coord_factory)
+    calls = async_mock_service(hass, "cover", "set_cover_position")
+    hass.states.async_set("cover.backyard", "closed", {"current_position": 0, "friendly_name": "Backyard"})
+    await hass.async_block_till_done()
+    hass.states.async_set("media_player.sun_room", "playing")
+    await hass.async_block_till_done()
+    coordinator._shade.manual_override_phase = None
+    coordinator._shade.observed_phase = "afternoon"
+    coordinator._shade.observed_phase_at = dt_util.utcnow().timestamp()
+    coordinator._shade.owned_closed_covers = {
+        "cover.backyard": {"phase": "afternoon", "closed_at": dt_util.utcnow().timestamp()}
+    }
+    coordinator._shade.expected_positions.clear()
+    calls.clear()
+
+    hass.states.async_set(
+        "sun.sun",
+        "above_horizon",
+        {"azimuth": 264, "elevation": 20, "rising": False},
+    )
+    await hass.async_block_till_done()
+
+    assert calls == []
+    assert coordinator._shade.recommendation() == "Recommend: Open Backyard"
+    hass.states.async_set("media_player.sun_room", "off")
+    await hass.async_block_till_done()
+    assert calls == []
+    assert coordinator._shade.recommendation() == "Recommend: Open Backyard"
+
+
+async def test_evening_arc_recalibration_does_not_restore_late(hass, coord_factory) -> None:
+    from pytest_homeassistant.common import async_mock_service
+
+    coordinator = await _automatic_shade(hass, coord_factory)
+    calls = async_mock_service(hass, "cover", "set_cover_position")
+    hass.states.async_set("cover.backyard", "closed", {"current_position": 0})
+    coordinator._shade.owned_closed_covers = {
+        "cover.backyard": {"phase": "afternoon", "closed_at": dt_util.utcnow().timestamp()}
+    }
+    coordinator._shade.observed_phase = "afternoon"
+    coordinator._shade.observed_phase_at = dt_util.utcnow().timestamp()
+    coordinator._shade.unsubscribe()
+    hass.states.async_set(
+        "sun.sun",
+        "above_horizon",
+        {"azimuth": 264, "elevation": 20, "rising": False},
+    )
+    calls.clear()
+
+    await coordinator._shade.evaluate("sun_arc")
+    await hass.async_block_till_done()
+    calls.clear()
+    await coordinator.async_run_shade_evaluation("poll")
+
+    assert calls == []
+    assert coordinator._shade.observed_phase == "evening"
+    assert coordinator._shade.handled_evening_transition is None
+
+
+async def test_home_rules_close_records_and_clears_cover_ownership(hass, coord_factory) -> None:
+    from pytest_homeassistant.common import async_mock_service
+
+    coordinator = await _automatic_shade(hass, coord_factory)
+    calls = async_mock_service(hass, "cover", "set_cover_position")
+    await coordinator.async_run_shade_evaluation("test")
+    assert calls[0].data == {"entity_id": "cover.verandah", "position": 0}
+
+    hass.states.async_set("cover.verandah", "closed", {"current_position": 0})
+    await hass.async_block_till_done()
+    assert "cover.verandah" in coordinator._shade.owned_closed_covers
+    stored = await coordinator._store.async_load()
+    assert "cover.verandah" in stored["shade"]["owned_closed_covers"]
+
+    calls.clear()
+    hass.states.async_set("cover.verandah", "open", {"current_position": 100})
+    await hass.async_block_till_done()
+    assert "cover.verandah" not in coordinator._shade.owned_closed_covers
 
 
 async def test_manual_cover_change_is_retained_as_phase_override(hass, coord_factory) -> None:
@@ -442,3 +599,18 @@ async def test_apply_shade_service_reconciles_loaded_entry(hass, loaded_entry) -
     await hass.async_block_till_done()
 
     assert loaded_entry.runtime_data.data.shade_phase.value == "inputs_unavailable"
+
+
+async def test_evening_boundary_callback_is_scheduled_and_cancelled(hass, coord_factory) -> None:
+    from pytest_homeassistant.common import async_mock_service
+
+    coordinator = await _automatic_shade(hass, coord_factory)
+    async_mock_service(hass, "cover", "set_cover_position")
+
+    await coordinator.async_run_shade_evaluation("test")
+    assert coordinator._shade._scheduled_evening_at is not None
+
+    await coordinator.async_shutdown()
+
+    assert coordinator._shade._evening_unsub is None
+    assert coordinator._shade._scheduled_evening_at is None
