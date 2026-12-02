@@ -1,6 +1,14 @@
 # CHANGELOG
 
 
+## v6.2.0 (2026-12-02)
+
+### Features
+
+- Add daily-latched prioritise battery switch
+  ([`5f7f14b`](https://github.com/teh-hippo/ha-home-rules/commit/5f7f14ba49c46b4a9d364388a80af1450b9223ce))
+
+
 ## v6.1.1 (2026-12-02)
 
 ### Bug Fixes
