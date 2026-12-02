@@ -212,6 +212,23 @@ def _idle_reason(config: RuleParameters, h: HomeInput, activation: str | None, d
     return activation or default
 
 
+def cooling_blocked_reason(config: RuleParameters, h: HomeInput) -> str | None:
+    if (
+        not h.enabled
+        or not h.cooling_enabled
+        or h.aircon_mode is not AirconMode.OFF
+        or not config.temperature_range_valid
+        or not h.temperature_available
+        or h.temperature is None
+        or h.temperature <= config.temperature_threshold
+    ):
+        return None
+    target = _evaluate_target_mode(config, h)
+    if h.battery_discharge <= 0 and h.grid_usage <= 0 and target.output is not None:
+        return None
+    return _idle_reason(config, h, target.reason, R_INSUFFICIENT_SOLAR)
+
+
 def _stop(config: RuleParameters, home: HomeInput, state: CachedState, reason: str, *, immediate: bool = False) -> AdjustResult:
     if not immediate and home.now < state.reactivate_at:
         state.defer_action(HomeOutput.OFF, reason)

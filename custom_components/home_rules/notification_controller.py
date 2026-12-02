@@ -1,7 +1,7 @@
 from collections import deque
 from collections.abc import Mapping
 from copy import deepcopy
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -9,7 +9,7 @@ from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 from homeassistant.util import dt as dt_util
 
 from . import const as c
-from .rules import AirconMode, HomeInput, HomeOutput
+from .rules import AirconMode, HomeInput, HomeOutput, cooling_blocked_reason
 from .shade_rules import ShadePhase
 
 if TYPE_CHECKING:
@@ -253,15 +253,16 @@ class NotificationController:
                     )
                 )
         else:
-            if coord._session.pending_action in (HomeOutput.COOL, HomeOutput.DRY) and coord._session.pending_at > now:
-                action = coord._session.pending_action
+            pending_action = coord._session.pending_action
+            pending_start = pending_action in (HomeOutput.COOL, HomeOutput.DRY) and coord._session.pending_at > now
+            if pending_start and pending_action is not None:
                 when = dt_util.as_local(dt_util.utc_from_timestamp(coord._session.pending_at))
                 candidates.append(
                     ActivityCandidate(
                         "pending",
-                        f"pending:{action.value}:{int(coord._session.pending_at)}",
+                        f"pending:{pending_action.value}:{int(coord._session.pending_at)}",
                         self._payload(
-                            f"{action.value} pending",
+                            f"{pending_action.value} pending",
                             f"Starts at {when:%H:%M} if conditions hold",
                             metrics,
                             "mdi:timer-sand",
@@ -283,19 +284,26 @@ class NotificationController:
             if shade_active and shade_episode:
                 candidates.append(ActivityCandidate("shade", shade_episode, self._payload("Home Comfort", str(shade_rec), metrics, "mdi:home-thermometer", "#F9A825", 0.9)))
             if (
-                coord.warm_arrival_active
-                and home.enabled
-                and home.cooling_enabled
+                not pending_start
                 and coord.control_mode is c.ControlMode.AUTOMATIC
                 and coord.is_someone_home()
-                and home.temperature is not None
-                and home.temperature >= coord.parameters.temperature_threshold
+                and (blocked_reason := cooling_blocked_reason(coord.parameters, home)) is not None
             ):
+                mins = int(coord._aircon_timer_duration().total_seconds() // 60)
+                dur = f"{mins // 60} hr" if mins % 60 == 0 else f"{mins} min"
                 candidates.append(
                     ActivityCandidate(
-                        "warm_arrival",
-                        f"warm_arrival:{int(coord._warm_arrival_expires_at)}",
-                        self._payload("Warm inside", coord._warm_arrival_reason or "Cooling is waiting under the current policy", metrics, "mdi:thermometer-alert", "#EF6C00", 0.8),
+                        "warm_prompt",
+                        "warm_prompt",
+                        self._payload(
+                            "Warm inside",
+                            f"Turn on aircon for {dur} · {blocked_reason}",
+                            metrics,
+                            "mdi:thermometer-alert",
+                            "#EF6C00",
+                            0.8,
+                            url=c.NOTIFICATION_URL_AIRCON,
+                        ),
                     )
                 )
 
@@ -494,9 +502,9 @@ class NotificationController:
         self.coordinator.schedule_utc_callback(key, dt_util.utcnow() + timedelta(seconds=seconds), self._reconcile_after_timer)
 
     def _schedule_sync_deadlines(self) -> None:
-        deadlines = [d for d in (self.coordinator.completion_deadline, self.coordinator.warm_arrival_deadline) if d is not None and d > dt_util.utcnow()]
-        if deadlines:
-            self.coordinator.schedule_utc_callback("live-expiry", min(deadlines), self._reconcile_after_timer)
+        deadline = self.coordinator.completion_deadline
+        if deadline is not None and deadline > dt_util.utcnow():
+            self.coordinator.schedule_utc_callback("live-expiry", deadline, self._reconcile_after_timer)
         else:
             self.coordinator.cancel_utc_callback("live-expiry")
 
@@ -504,9 +512,8 @@ class NotificationController:
         now_dt = dt_util.utcnow()
         now = now_dt.timestamp()
         completion_expired = self.coordinator.completion_deadline is None or self.coordinator.completion_deadline <= now_dt
-        warm_expired = not self.coordinator.warm_arrival_active
         for service, state in list(self.live_activity_states.items()):
-            if state.phase == "clearing" or (state.kind == "completed" and completion_expired) or (state.kind == "warm_arrival" and warm_expired):
+            if state.phase == "clearing" or (state.kind == "completed" and completion_expired):
                 await self._reconcile_clear(service, self._token_info(service), now)
         self._schedule_sync_deadlines()
 
@@ -514,6 +521,7 @@ class NotificationController:
         async with self.coordinator._lock:
             try:
                 home, timer = self.coordinator._inputs.build()
+                home = replace(home, generation=self.coordinator._inputs.smoothed_generation(home.generation, home.now))
             except ConfigEntryNotReady, HomeAssistantError, ValueError:
                 climate = self.coordinator._climate_state()
                 if climate is not None and str(climate.state).lower().strip() == AirconMode.OFF:
@@ -567,7 +575,17 @@ class NotificationController:
         return "Comfortable" if home.temperature <= self.coordinator.parameters.temperature_threshold else "Warm"
 
     @staticmethod
-    def _payload(title: str, message: str, metrics: str, icon: str, colour: str, relevance: float, *, chronometer: float | None = None) -> dict[str, Any]:
+    def _payload(
+        title: str,
+        message: str,
+        metrics: str,
+        icon: str,
+        colour: str,
+        relevance: float,
+        *,
+        chronometer: float | None = None,
+        url: str | None = None,
+    ) -> dict[str, Any]:
         data: dict[str, Any] = {
             "tag": c.NOTIFICATION_TAG_TIMER,
             "live_update": True,
@@ -578,4 +596,6 @@ class NotificationController:
         }
         if chronometer is not None:
             data |= {"chronometer": True, "when": int(chronometer), "when_relative": False}
+        if url is not None:
+            data["url"] = url
         return {"title": title, "message": message, "data": data}

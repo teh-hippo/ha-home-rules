@@ -102,7 +102,7 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         self._notifications = NotificationController(self)
         self._shade = ShadeController(self)
         self._parameters: dict[str, float] = {}
-        self._auto_mode = self._initialized = self._first_refresh_done = self._pending_arrival = False
+        self._auto_mode = self._initialized = self._first_refresh_done = False
         self._recent: deque[dict[str, Any]] = deque(maxlen=c.MAX_RECENT_EVALUATIONS)
         self._last_changed: str | None = None
         self._last_record: dict[str, Any] = {}
@@ -115,8 +115,6 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         self._completed_run_id: str | None = None
         self._completion_stop_reason = "Turned off manually"
         self._manual_comfort_armed = self._manual_comfort_reached = False
-        self._warm_arrival_expires_at = 0.0
-        self._warm_arrival_reason: str | None = None
         self._automatic_setpoint: float | None = None
         self._adjusted_setpoint: float | None = None
         self._observed_setpoint: float | None = None
@@ -150,14 +148,6 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
     @property
     def completion_deadline(self) -> datetime | None:
         return None if self._completed_at is None else self._completed_at + timedelta(minutes=c.TIMER_COMPLETION_MINUTES)
-
-    @property
-    def warm_arrival_active(self) -> bool:
-        return self._warm_arrival_expires_at > dt_util.utcnow().timestamp()
-
-    @property
-    def warm_arrival_deadline(self) -> datetime | None:
-        return dt_util.utc_from_timestamp(self._warm_arrival_expires_at) if self.warm_arrival_active else None
 
     @property
     def parameters(self) -> RuleParameters:
@@ -314,9 +304,6 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         self._completion_stop_reason = str(stored.get("completion_stop_reason", "Turned off manually"))
         self._manual_comfort_armed = bool(stored.get("manual_comfort_armed", False))
         self._manual_comfort_reached = bool(stored.get("manual_comfort_reached", False))
-        with suppress(TypeError, ValueError):
-            self._warm_arrival_expires_at = float(stored.get("warm_arrival_expires_at", 0))
-        self._warm_arrival_reason = stored.get("warm_arrival_reason")
         self._notifications.restore(stored)
         self._automatic_setpoint = self._valid_setpoint(stored.get("automatic_setpoint"))
         self._adjusted_setpoint = self._valid_setpoint(stored.get("adjusted_setpoint"))
@@ -366,9 +353,8 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         if self._observed_aircon_running and self._aircon_run_started_at is not None:
             return
         self._observed_aircon_running, self._aircon_run_started_at = True, started_at
-        self._stop_intent = self._completed_at = self._completed_run_id = self._warm_arrival_reason = None
+        self._stop_intent = self._completed_at = self._completed_run_id = None
         self._manual_comfort_armed = self._manual_comfort_reached = False
-        self._warm_arrival_expires_at = 0.0
 
     def _record_observed_stop(self, stopped_at: datetime) -> None:
         if not self._observed_aircon_running:
@@ -476,26 +462,8 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         old_occ, _ = parse_occupancy_state(entity_id, old)
         new_occ, _ = parse_occupancy_state(entity_id, new)
 
-        def on_arrival() -> None:
-            self._pending_arrival = True
-            self._spawn_task(self._run_scheduled_evaluation("arrival"), "home_rules arrival")
-
-        if entity_id.startswith("zone."):
-            old_members = {str(p) for p in (old.attributes.get("persons") or ())}
-            new_members = {str(p) for p in (new.attributes.get("persons") or ())}
-            if old_occ is not None:
-                for member in new_members - old_members:
-                    self._track_confirmed(f"arrival:{member}", entity_id, 1.0, partial(self._zone_has_member, member), on_arrival)
-            for member in old_members - new_members:
-                self.cancel_utc_callback(f"arrival:{member}")
-        elif old_occ is False and new_occ is True:
-            self._track_confirmed(f"arrival:{entity_id}", entity_id, 1.0, partial(self._entity_has_occupancy, entity_id, True), on_arrival)
-        elif old_occ is True and new_occ is False:
-            self.cancel_utc_callback(f"arrival:{entity_id}")
-
-        if new_occ is False and self.warm_arrival_active:
-            self._warm_arrival_expires_at, self._warm_arrival_reason = 0.0, None
-            self._spawn_task(self._notifications._reconcile_after_timer(), "home_rules warm arrival clear")
+        if new_occ is False and any(st.kind == "warm_prompt" for st in self._notifications.live_activity_states.values()):
+            self._spawn_task(self._notifications._reconcile_after_timer(), "home_rules warm prompt clear")
 
         if self._initialized and old_occ != new_occ and new_occ is not None:
             self._track_confirmed(
@@ -505,10 +473,6 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
                 partial(self._entity_has_occupancy, entity_id, new_occ),
                 lambda: self._spawn_task(self._run_scheduled_evaluation("occupancy"), "home_rules occupancy"),
             )
-
-    @staticmethod
-    def _zone_has_member(member: str, state: State | None) -> bool:
-        return state is not None and member in (state.attributes.get("persons") or ())
 
     @staticmethod
     def _entity_has_occupancy(entity_id: str, expected: bool, state: State | None) -> bool:
@@ -533,6 +497,7 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             self.async_update_listeners()
             try:
                 home, timer = self._inputs.build()
+                home = replace(home, generation=self._inputs.smoothed_generation(home.generation, home.now))
             except ConfigEntryNotReady, HomeAssistantError, ValueError:
                 climate = self._climate_state()
                 mode = AirconMode.OFF if climate is not None and str(climate.state).lower().strip() == AirconMode.OFF else AirconMode.UNKNOWN
@@ -684,15 +649,14 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             if previous is not None and previous != self._session.last and adjustment is not HomeOutput.RESET and (self._first_refresh_done or adjustment is not HomeOutput.TIMER):
                 self._last_changed = now
 
-            activity_home = home
+            activity_home = replace(home, generation=smoothed_gen)
             if (state := self._climate_state()) is not None:
                 with suppress(ValueError):
-                    activity_home = replace(home, aircon_mode=AirconMode(str(state.state).lower().strip()))
+                    activity_home = replace(activity_home, aircon_mode=AirconMode(str(state.state).lower().strip()))
             self._reconcile_observed_aircon(activity_home)
             if activity_home.aircon_mode is AirconMode.OFF:
                 timer = None
             self._update_manual_comfort(activity_home, timer)
-            self._update_warm_arrival(activity_home, adjustment, reason, trigger)
             await self._notifications.sync_live_activity(activity_home, timer)
 
             mode = HomeOutput.TIMER if timer is not None and home.enabled else self._session.last or current
@@ -753,24 +717,6 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             self._manual_comfort_armed = True
         elif self._manual_comfort_armed:
             self._manual_comfort_reached = True
-
-    def _update_warm_arrival(self, home: HomeInput, adjustment: HomeOutput, reason: str, trigger: str) -> None:
-        is_arrival = trigger == "arrival" or self._pending_arrival
-        self._pending_arrival = False
-        still_warm = (
-            self.control_mode is c.ControlMode.AUTOMATIC
-            and home.enabled
-            and home.cooling_enabled
-            and home.aircon_mode is AirconMode.OFF
-            and self.is_someone_home()
-            and home.temperature_available
-            and home.temperature is not None
-            and home.temperature >= self.parameters.temperature_threshold
-        )
-        if is_arrival and still_warm and adjustment is HomeOutput.NO_CHANGE:
-            self._warm_arrival_expires_at, self._warm_arrival_reason = dt_util.utcnow().timestamp() + c.WARM_ARRIVAL_MINUTES * 60, reason
-        elif not still_warm:
-            self._warm_arrival_expires_at, self._warm_arrival_reason = 0.0, None
 
     def _sync_on_startup(self, current: HomeOutput, home: HomeInput) -> None:
         if (
@@ -872,8 +818,6 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             "completion_stop_reason": self._completion_stop_reason,
             "manual_comfort_armed": self._manual_comfort_armed,
             "manual_comfort_reached": self._manual_comfort_reached,
-            "warm_arrival_expires_at": self._warm_arrival_expires_at,
-            "warm_arrival_reason": self._warm_arrival_reason,
             "automatic_setpoint": self._automatic_setpoint,
             "adjusted_setpoint": self._adjusted_setpoint,
             "parameters": dict(self._parameters),

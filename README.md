@@ -16,7 +16,7 @@ Solar-aware aircon and shade automation for Home Assistant.
 - Separates **Control Mode** (`Disabled`, `Monitor`, `Automatic`) from the automatic power policy.
 - Uses solar, battery, grid, temperature, humidity, and occupancy inputs to explain every decision.
 - Runs an internal aircon timer without a separate `timer.*` helper.
-- Projects aircon, pending action, manual comfort, warm-arrival, and shade status into one Home Assistant Live Activity.
+- Projects aircon, pending action, manual comfort, warm-house prompt, and shade status into one Home Assistant Live Activity.
 - Recovers Live Activities, timers, observed run ownership, and stop intent across Home Assistant restarts.
 - Optionally manages solar-arc-driven curtains without taking ownership of unrelated manual changes.
 
@@ -61,8 +61,9 @@ Turning **Dry Mode Enabled** off changes automatic Dry to Cool when possible, ot
 Arrivals and departures use Home Assistant's same-state tracking and are confirmed after one minute.
 A manual run is honoured, except for the configured live-solar charging exception after a confirmed departure.
 
-When a person arrives and the house is warm but policy prevents cooling, Home Rules displays **Warm inside** for 15 minutes with the exact decision reason.
-The activity is status-only; Live Activity action buttons are not used.
+When someone is home and indoor temperature exceeds **Comfort Temperature** while rules prevent automatic cooling, Home Rules displays **Warm inside** prompting to turn on the aircon for the configured timer duration (with the exact decision reason and tapping opening `/dashboard-aircon`).
+It stays visible while the house remains warm and occupied, clears once cooled, started, or empty, and stays suppressed if dismissed until the next warm episode.
+Live Activity action buttons are not used.
 
 ### Live Activity
 
@@ -74,7 +75,7 @@ One tag, `home_rules_aircon_timer`, represents the current highest-priority stat
 1. Running or pending aircon
 2. Recent observed stop
 3. Active shade recommendation
-4. Warm arrival
+4. Warm inside prompt (while home and cooling is blocked)
 
 Titles update in place.
 Countdown transitions replace the complete payload so stale chronometers are removed.
