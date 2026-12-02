@@ -1,6 +1,22 @@
 # CHANGELOG
 
 
+## v4.12.15 (2026-12-02)
+
+### Bug Fixes
+
+- Drop stale options and legacy migration paths
+  ([`1dacc9b`](https://github.com/teh-hippo/ha-home-rules/commit/1dacc9b6078fcfacaaf9c6d6c419ecf30cb280fe))
+
+### Chores
+
+- **deps**: Lock file maintenance
+  ([`83dbb79`](https://github.com/teh-hippo/ha-home-rules/commit/83dbb796f77c7a144818723db12bad3fa3f380b5))
+
+- **deps**: Lock file maintenance
+  ([`d21b504`](https://github.com/teh-hippo/ha-home-rules/commit/d21b5043c07185609f5414b3b733fce5957bf65c))
+
+
 ## v4.12.14 (2026-12-01)
 
 ### Bug Fixes
