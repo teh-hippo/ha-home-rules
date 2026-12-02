@@ -1,6 +1,21 @@
 # CHANGELOG
 
 
+## v5.0.0 (2026-12-02)
+
+### Features
+
+- Unify notifications into recoverable Live Activities
+  ([`1619e08`](https://github.com/teh-hippo/ha-home-rules/commit/1619e08a91a99146051e0e8532ba9e058cd40183))
+
+### Breaking Changes
+
+- Requires Home Assistant 2026.10.0 or newer. Removes
+  switch.home_rules_automatic_target_notifications, the notification_service and
+  comfort_notification_service options, and the mobile_app notification action handler in favour of
+  full_status_notification_services.
+
+
 ## v4.12.15 (2026-12-02)
 
 ### Bug Fixes
