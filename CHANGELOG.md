@@ -1,6 +1,14 @@
 # CHANGELOG
 
 
+## v6.0.2 (2026-12-02)
+
+### Bug Fixes
+
+- Suppress evening restore prompt while room is in use and reset timer on reactivation
+  ([`ad3f8cc`](https://github.com/teh-hippo/ha-home-rules/commit/ad3f8cc2d1e6ef9ca7543c64113d0268dcdf2b6e))
+
+
 ## v6.0.1 (2026-12-02)
 
 ### Bug Fixes
