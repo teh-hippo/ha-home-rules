@@ -31,7 +31,7 @@
       "invalid_power_unit": "Power sensors must report W, kW, or MW.",
       "invalid_percentage_unit": "Battery state of charge must report %.",
       "invalid_climate_entity": "Climate must be a climate entity.",
-      "invalid_occupancy_entity": "Occupancy must be a person, device tracker, or zone.",
+      "invalid_occupancy_entity": "Occupancy must be a zone, binary sensor, person, or device tracker.",
       "invalid_sensor_entity": "Selected entity must be a sensor.",
       "invalid_shade_entity": "Sun shading entity has the wrong domain."
     },
@@ -51,7 +51,7 @@
           "humidity_entity_id": "Humidity sensor",
           "battery_power_entity_id": "Battery power sensor (optional)",
           "battery_soc_entity_id": "Battery state-of-charge sensor (optional)",
-          "occupancy_entity_id": "Comfort occupancy (optional; defaults to everyone at home)",
+          "occupancy_entity_id": "Occupancy entity (optional; defaults to zone.home)",
           "solar_recovery_forecast_config_entry_id": "Solar recovery forecast (optional)",
           "battery_invert": "Battery sensor reports charging as positive (invert sign)",
           "aircon_timer_duration": "Aircon timer duration (minutes)",
@@ -61,13 +61,13 @@
           "grid_usage_delay": "Paid-power tolerance (evaluations)",
           "reactivate_delay_minutes": "Minimum time between on/off changes (minutes)",
           "solar_run_on_minutes": "Solar run-on allowance (minutes)",
-          "smoothing_window": "Smoothing window (evaluations)",
+          "smoothing_window": "Solar smoothing window (minutes)",
           "grid_invert": "Grid sensor reports export as positive (invert sign)",
           "full_status_notification_services": "Home Comfort Live Activity recipients",
           "solar_shading": "Solar Shading",
           "morning_cover_entity_id": "Morning curtain",
           "afternoon_cover_entity_id": "Afternoon curtain",
-          "room_in_use_entity_id": "Room in-use TV/output media player (optional)"
+          "room_in_use_entity_id": "Room in-use binary sensor (optional)"
         }
       }
     }
@@ -97,16 +97,33 @@
   "entity": {
     "sensor": {
       "mode": {
-        "name": "Mode"
+        "name": "Mode",
+        "state": {
+          "no_change": "No change",
+          "off": "Off",
+          "on": "On",
+          "cool": "Cool",
+          "dry": "Dry",
+          "timer": "Timer",
+          "disabled": "Disabled",
+          "reset": "Reset"
+        }
       },
       "adjustment": {
-        "name": "Action"
+        "name": "Action",
+        "state": {
+          "no_change": "No change",
+          "off": "Off",
+          "on": "On",
+          "cool": "Cool",
+          "dry": "Dry",
+          "timer": "Timer",
+          "disabled": "Disabled",
+          "reset": "Reset"
+        }
       },
       "decision": {
         "name": "Decision"
-      },
-      "last_evaluated": {
-        "name": "Last Evaluated"
       },
       "last_changed": {
         "name": "Last Changed"
@@ -115,7 +132,19 @@
         "name": "Timer Countdown"
       },
       "shade_phase": {
-        "name": "Shade Phase"
+        "name": "Shade Phase",
+        "state": {
+          "disabled": "Disabled",
+          "inputs_unavailable": "Inputs unavailable",
+          "open": "Open",
+          "morning": "Morning",
+          "afternoon_overlap": "Afternoon overlap",
+          "afternoon": "Afternoon",
+          "evening": "Evening",
+          "night": "Night",
+          "deferred": "Deferred",
+          "manual": "Manual"
+        }
       },
       "shade_decision": {
         "name": "Shade Decision"

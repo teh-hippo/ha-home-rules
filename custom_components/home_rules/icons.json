@@ -10,9 +10,6 @@
       "decision": {
         "default": "mdi:comment-question-outline"
       },
-      "last_evaluated": {
-        "default": "mdi:clock-outline"
-      },
       "last_changed": {
         "default": "mdi:clock-check-outline"
       },

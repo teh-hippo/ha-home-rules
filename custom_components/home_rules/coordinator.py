@@ -5,12 +5,13 @@ from contextlib import suppress
 from copy import deepcopy
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
-from math import ceil, isfinite
+from functools import partial
+from math import isfinite
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
-from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, HomeAssistant, State, callback
+from homeassistant.core import CALLBACK_TYPE, Context, Event, EventStateChangedData, HomeAssistant, State, callback
 from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.event import async_track_point_in_utc_time, async_track_same_state, async_track_state_change_event
@@ -19,7 +20,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.util import dt as dt_util
 
 from . import const as c
-from .home_input import HomeInputReader
+from .home_input import HomeInputReader, _InputIssueError, parse_occupancy_state
 from .notification_controller import NotificationController
 from .rules import R_TIMER_EXPIRED, AirconMode, CachedState, HomeInput, HomeOutput, RuleParameters, adjust, apply_adjustment, current_state
 from .shade_controller import ShadeController
@@ -60,8 +61,15 @@ _BOOL_CONTROLS = (
     ("stop_at_comfort_temperature", c.CONF_STOP_AT_COMFORT_TEMPERATURE, False),
     ("automatic_sun_shading", c.CONF_SHADE_ENABLED, False),
 )
+_DT_STATE_FIELDS = (
+    ("_aircon_run_started_at", "aircon_run_started_at"),
+    ("_aircon_timer_finishes_at", "aircon_timer_finishes_at"),
+    ("_completed_at", "completed_at"),
+)
 _CLEAR_ISSUES = (c.ISSUE_RUNTIME, c.ISSUE_ENTITY_MISSING, c.ISSUE_INVALID_UNIT, c.ISSUE_ENTITY_UNAVAILABLE)
 _INACTIVE_STATES = (AirconMode.OFF, STATE_UNKNOWN, STATE_UNAVAILABLE)
+_UNAVAILABLE = {STATE_UNKNOWN, STATE_UNAVAILABLE}
+_CLIMATE_WRITE_EXPECT_SECONDS = 15.0
 
 
 def _parse_dt(value: object) -> datetime | None:
@@ -76,7 +84,6 @@ class CoordinatorData:
     solar_available: bool = False
     auto_mode: bool = False
     timer_finishes_at: datetime | None = None
-    last_evaluated: str | None = None
     last_changed: str | None = None
     shade_phase: ShadePhase = ShadePhase.DISABLED
     shade_decision: str = "Automatic shading disabled"
@@ -95,7 +102,7 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         self._notifications = NotificationController(self)
         self._shade = ShadeController(self)
         self._parameters: dict[str, float] = {}
-        self._auto_mode = self._initialized = self._first_refresh_done = self._climate_write_in_progress = False
+        self._auto_mode = self._initialized = self._first_refresh_done = self._pending_arrival = False
         self._recent: deque[dict[str, Any]] = deque(maxlen=c.MAX_RECENT_EVALUATIONS)
         self._last_changed: str | None = None
         self._last_record: dict[str, Any] = {}
@@ -113,12 +120,13 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         self._automatic_setpoint: float | None = None
         self._adjusted_setpoint: float | None = None
         self._observed_setpoint: float | None = None
-        self._climate_unsub: CALLBACK_TYPE | None = None
-        self._occupancy_unsub: CALLBACK_TYPE | None = None
-        self._occupancy_confirmation_unsub: CALLBACK_TYPE | None = None
-        self._climate_tasks: set[asyncio.Task[Any]] = set()
-        self._arrival_unsubs: dict[str, CALLBACK_TYPE] = {}
-        self._scheduled_unsubs: dict[str, CALLBACK_TYPE] = {}
+        self._own_contexts: deque[str] = deque(maxlen=20)
+        self._expected_climate: tuple[str | None, float | None, float] | None = None
+        self._active_issues: dict[str, dict[str, str]] = {}
+        self._unsubs: list[CALLBACK_TYPE] = []
+        self._tracked_unsubs: dict[str, CALLBACK_TYPE] = {}
+        self._fired_deadlines: dict[str, datetime] = {}
+        self._quiescing = False
         self._store = Store[dict[str, Any]](hass, c.STORAGE_VERSION, f"{c.DOMAIN}_{config_entry.entry_id}")
         interval = timedelta(seconds=int(config_entry.options.get(c.CONF_EVAL_INTERVAL, c.DEFAULT_EVAL_INTERVAL)))
         super().__init__(hass, c.LOGGER, name=f"{c.DOMAIN} ({config_entry.entry_id})", update_interval=interval, always_update=True, config_entry=config_entry)
@@ -138,14 +146,6 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
     @property
     def occupancy_entity_id(self) -> str:
         return str(self.config_entry.options.get(c.CONF_OCCUPANCY_ENTITY_ID, c.HOME_ZONE_ENTITY_ID)).strip() or c.HOME_ZONE_ENTITY_ID
-
-    @property
-    def shade_phase(self) -> ShadePhase:
-        return self._shade.phase
-
-    @property
-    def shade_overlap_minutes(self) -> float:
-        return self._shade.overlap_minutes
 
     @property
     def completion_deadline(self) -> datetime | None:
@@ -176,39 +176,67 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             evaluation_interval=float(o.get(c.CONF_EVAL_INTERVAL, c.DEFAULT_EVAL_INTERVAL)),
         )
 
-    def _track_task(self, coro: Coroutine[Any, Any, None], name: str) -> None:
-        task: asyncio.Task[None] = self.hass.async_create_task(coro, name)
-        self._climate_tasks.add(task)
-        task.add_done_callback(self._climate_tasks.discard)
+    def _spawn_task(self, coro: Coroutine[Any, Any, None], name: str) -> None:
+        if self._quiescing:
+            coro.close()
+            return
+        self.config_entry.async_create_task(self.hass, coro, name)
 
     def schedule_utc_callback(self, key: str, deadline: datetime, action: Callable[[], Coroutine[Any, Any, None]]) -> None:
         self.cancel_utc_callback(key)
+        if self._quiescing:
+            return
 
         @callback
         def run(_now: datetime) -> None:
-            self._scheduled_unsubs.pop(key, None)
-            self._track_task(action(), f"home_rules {key}")
+            self._tracked_unsubs.pop(key, None)
+            if not self._quiescing:
+                self._spawn_task(action(), f"home_rules {key}")
 
-        self._scheduled_unsubs[key] = async_track_point_in_utc_time(self.hass, run, deadline)
+        self._tracked_unsubs[key] = async_track_point_in_utc_time(self.hass, run, deadline)
 
     def cancel_utc_callback(self, key: str) -> None:
-        if unsub := self._scheduled_unsubs.pop(key, None):
+        if unsub := self._tracked_unsubs.pop(key, None):
             unsub()
+
+    @callback
+    def _track_confirmed(self, key: str, entity_id: str, minutes: float, predicate: Callable[[State | None], bool], on_confirmed: Callable[[], None]) -> None:
+        self.cancel_utc_callback(key)
+        if self._quiescing:
+            return
+
+        @callback
+        def fired() -> None:
+            self._tracked_unsubs.pop(key, None)
+            if not self._quiescing and predicate(self.hass.states.get(entity_id)):
+                on_confirmed()
+
+        self._tracked_unsubs[key] = async_track_same_state(self.hass, timedelta(minutes=minutes), fired, lambda _eid, _old, cur: predicate(cur), entity_id)
 
     def _climate_state(self) -> State | None:
         return self.hass.states.get(self._inputs.entity_id(c.CONF_CLIMATE_ENTITY_ID))
 
-    def _someone_home(self) -> bool:
-        for entity_id in dict.fromkeys([self.occupancy_entity_id, *(s.entity_id for s in self.hass.states.async_all("person"))]):
-            state = self.hass.states.get(entity_id)
-            if state is None or str(state.state).lower() in (STATE_UNKNOWN, STATE_UNAVAILABLE):
-                continue
-            if entity_id.startswith("zone."):
-                with suppress(TypeError, ValueError):
-                    if float(state.state) > 0:
-                        return True
-            elif str(state.state).lower() == "home":
+    def is_someone_home(self) -> bool:
+        return self._inputs.read_occupancy(self.occupancy_entity_id)[0] is True
+
+    def _is_own_context(self, context_id: str | None) -> bool:
+        return bool(context_id and context_id in self._own_contexts)
+
+    def _matches_expected_climate(self, old: State | None, new: State) -> bool:
+        if self._expected_climate is None or new.context.user_id is not None:
+            return False
+        exp_mode, exp_temp, expires_at = self._expected_climate
+        if dt_util.utcnow().timestamp() > expires_at:
+            self._expected_climate = None
+            return False
+        if old is not None and old.state != new.state:
+            if exp_mode is not None and new.state == exp_mode:
+                self._expected_climate = (None, exp_temp, expires_at) if exp_temp is not None else None
                 return True
+            return False
+        if exp_temp is not None and self._valid_setpoint(new.attributes.get("temperature")) == exp_temp:
+            self._expected_climate = (exp_mode, None, expires_at) if exp_mode is not None else None
+            return True
         return False
 
     @staticmethod
@@ -229,25 +257,26 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             elif key == c.CONF_TEMPERATURE_COOL and value > params.temperature_threshold:
                 self._parameters[c.CONF_TEMPERATURE_THRESHOLD] = value
         self._parameters[key] = value
-        await self._save_state()
+        self._schedule_save()
         self.async_update_listeners()
 
     async def async_set_mode(self, mode: c.ControlMode) -> None:
         self.control_mode = mode
-        await self._save_state()
+        self._schedule_save()
 
     async def async_set_power_policy(self, policy: c.PowerPolicy) -> None:
         self.power_policy = policy
         self._session.tolerated = 0
-        await self._save_state()
+        self._schedule_save()
 
     async def async_set_control(self, key: str, value: bool) -> None:
         setattr(self, key, value)
-        await self._save_state()
+        self._schedule_save()
         if key == c.CONF_SHADE_ENABLED:
-            await self._shade.run_evaluation("switch")
+            await self.async_run_shade_evaluation("switch")
 
-    async def async_initialize(self) -> None:
+    async def _async_setup(self) -> None:
+        self.config_entry.async_on_unload(self._unsubscribe)
         stored = await self._store.async_load() or {}
         controls, session = stored.get("controls", {}), stored.get("session", {})
         with suppress(ValueError):
@@ -257,14 +286,15 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         for attr, key, default in _BOOL_CONTROLS:
             setattr(self, attr, bool(controls.get(key, default)))
         self._shade.restore(stored.get("shade", {}))
-        pending_action: HomeOutput | None = None
+        pending_action = last_output = None
         with suppress(TypeError, ValueError):
             pending_action = HomeOutput(session["pending_action"]) if session.get("pending_action") else None
-        last = session.get("last")
+        with suppress(TypeError, ValueError):
+            last_output = HomeOutput(session["last"]) if session.get("last") else None
         self._session = CachedState(
             reactivate_at=float(session.get("reactivate_at", 0)),
             tolerated=int(session.get("tolerated", 0)),
-            last=HomeOutput(last) if last else None,
+            last=last_output,
             failed_to_change=int(session.get("failed_to_change", 0)),
             solar_run_eligible=bool(session.get("solar_run_eligible", False)),
             solar_lost_at=session.get("solar_lost_at"),
@@ -274,13 +304,12 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             pending_at=float(session.get("pending_at", 0)),
             pending_reason=session.get("pending_reason"),
         )
+        for attr, key in _DT_STATE_FIELDS:
+            setattr(self, attr, _parse_dt(stored.get(key)))
         self._auto_mode, self._last_changed = bool(stored.get("auto_mode", False)), stored.get("last_changed")
         self._recent = deque(stored.get("recent_evaluations", []), maxlen=c.MAX_RECENT_EVALUATIONS)
-        self._aircon_timer_finishes_at = _parse_dt(stored.get("aircon_timer_finishes_at"))
-        self._aircon_run_started_at = _parse_dt(stored.get("aircon_run_started_at"))
         self._observed_aircon_running = bool(stored.get("observed_aircon_running", self._aircon_run_started_at is not None))
         self._stop_intent = dict(stored["stop_intent"]) if isinstance(stored.get("stop_intent"), dict) else None
-        self._completed_at = _parse_dt(stored.get("completed_at"))
         self._completed_run_id = stored.get("completed_run_id")
         self._completion_stop_reason = str(stored.get("completion_stop_reason", "Turned off manually"))
         self._manual_comfort_armed = bool(stored.get("manual_comfort_armed", False))
@@ -296,30 +325,34 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             if k in c.PERSISTED_PARAMETER_KEYS:
                 with suppress(TypeError, ValueError):
                     self._parameters[str(k)] = float(v)
-        if self._climate_unsub is None:
-            self._climate_unsub = async_track_state_change_event(self.hass, [self._inputs.entity_id(c.CONF_CLIMATE_ENTITY_ID)], self._async_handle_climate_change)
-            occupancy_entities = list(dict.fromkeys([self.occupancy_entity_id, *(s.entity_id for s in self.hass.states.async_all("person"))]))
-            self._occupancy_unsub = async_track_state_change_event(self.hass, occupancy_entities, self._async_handle_occupancy_change)
-            self._shade.subscribe()
-            self.config_entry.async_on_unload(self._unsubscribe_climate)
 
-    async def async_shutdown(self) -> None:
-        self._unsubscribe_climate()
-        if tasks := tuple(self._climate_tasks):
-            for task in tasks:
-                task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
-            self._climate_tasks.clear()
+    def async_subscribe(self) -> None:
+        if self._unsubs:
+            return
+        self._unsubs = [
+            async_track_state_change_event(self.hass, [self._inputs.entity_id(c.CONF_CLIMATE_ENTITY_ID)], self._async_handle_climate_change),
+            async_track_state_change_event(self.hass, [self._inputs.entity_id(c.CONF_GENERATION_ENTITY_ID)], self._async_handle_generation_change),
+            async_track_state_change_event(self.hass, [self.occupancy_entity_id], self._async_handle_occupancy_change),
+        ]
+        self._shade.subscribe()
+        self._sync_deadlines()
 
-    def _unsubscribe_climate(self) -> None:
-        for attr in ("_climate_unsub", "_occupancy_unsub", "_occupancy_confirmation_unsub"):
-            if unsub := getattr(self, attr):
-                unsub()
-                setattr(self, attr, None)
-        for unsubs in (self._arrival_unsubs, self._scheduled_unsubs):
-            for unsub in unsubs.values():
-                unsub()
-            unsubs.clear()
+    async def async_quiesce_and_flush(self) -> None:
+        self._quiescing = True
+        self._unsubscribe()
+        await super().async_shutdown()
+        async with self._lock:
+            self._unsubscribe()
+            if self.hass.is_stopping:
+                self._store.async_delay_save(self._build_stored_state, 0)
+            else:
+                await self._save_state()
+
+    def _unsubscribe(self) -> None:
+        for unsub in (*self._unsubs, *self._tracked_unsubs.values()):
+            unsub()
+        self._unsubs.clear()
+        self._tracked_unsubs.clear()
         self._shade.unsubscribe()
 
     def _reset_target_tracking(self) -> None:
@@ -327,15 +360,12 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
 
     def _matching_stop_intent(self, run_id: str | None, at_ts: float) -> dict[str, Any] | None:
         intent = self._stop_intent
-        if isinstance(intent, dict) and float(intent.get("expires_at", 0)) > at_ts and intent.get("run_id") == run_id:
-            return intent
-        return None
+        return intent if isinstance(intent, dict) and float(intent.get("expires_at", 0)) > at_ts and intent.get("run_id") == run_id else None
 
     def _record_observed_start(self, started_at: datetime) -> None:
         if self._observed_aircon_running and self._aircon_run_started_at is not None:
             return
-        self._observed_aircon_running = True
-        self._aircon_run_started_at = started_at
+        self._observed_aircon_running, self._aircon_run_started_at = True, started_at
         self._stop_intent = self._completed_at = self._completed_run_id = self._warm_arrival_reason = None
         self._manual_comfort_armed = self._manual_comfort_reached = False
         self._warm_arrival_expires_at = 0.0
@@ -346,12 +376,10 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         run_id = self.aircon_run_id(self._aircon_run_started_at) if self._aircon_run_started_at is not None else None
         intent = self._matching_stop_intent(run_id, stopped_at.timestamp())
         if run_id is not None:
-            self._completed_at = stopped_at
-            self._completed_run_id = run_id
+            self._completed_at, self._completed_run_id = stopped_at, run_id
             self._completion_stop_reason = str(intent["reason"]) if intent is not None else "Turned off manually"
-        self._observed_aircon_running = False
+        self._observed_aircon_running = self._manual_comfort_armed = self._manual_comfort_reached = False
         self._aircon_run_started_at = self._stop_intent = None
-        self._manual_comfort_armed = self._manual_comfort_reached = False
 
     def _reconcile_observed_aircon(self, home: HomeInput) -> None:
         if home.aircon_mode is AirconMode.UNKNOWN:
@@ -376,10 +404,21 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             self._session.record_stop(now_dt.timestamp(), self.parameters.reactivate_delay)
 
     @callback
+    def _async_handle_generation_change(self, event: Event[EventStateChangedData]) -> None:
+        new = event.data["new_state"]
+        if new is None or str(new.state).lower() in _UNAVAILABLE:
+            return
+        with suppress(ValueError):
+            self._inputs.record_generation_sample(self._inputs.normalized_power(new, "generation"), dt_util.utcnow().timestamp())
+
+    @callback
     def _async_handle_climate_change(self, event: Event[EventStateChangedData]) -> None:
         old, new = event.data["old_state"], event.data["new_state"]
         if new is None:
             return
+        own_ctx = self._is_own_context(new.context.id)
+        matched_expected = self._matches_expected_climate(old, new)
+        is_own = own_ctx or matched_expected
         state_changed = old is not None and old.state != new.state
         old_inactive = old is None or old.state in _INACTIVE_STATES
         new_active = new.state not in _INACTIVE_STATES
@@ -406,91 +445,74 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
                 self._session.record_stop(dt_util.utcnow().timestamp(), self.parameters.reactivate_delay)
         elif state_changed and new_active and old is not None and old_inactive and self._session.last is HomeOutput.TIMER:
             self._aircon_run_started_at = new.last_changed
-            self._aircon_timer_finishes_at = self._evaluation_aligned_deadline(new.last_changed + self._aircon_timer_duration())
+            self._aircon_timer_finishes_at = new.last_changed + self._aircon_timer_duration()
+            self._sync_deadlines()
             self._auto_mode = False
-        elif self._auto_mode and state_changed and new_active and not self._climate_write_in_progress and old is not None and not old_inactive:
+        elif self._auto_mode and state_changed and new_active and not is_own and old is not None and not old_inactive:
             started_at = self._aircon_run_started_at or old.last_changed
             self._aircon_run_started_at = started_at
-            self._aircon_timer_finishes_at = self._evaluation_aligned_deadline(started_at + self._aircon_timer_duration())
+            self._aircon_timer_finishes_at = started_at + self._aircon_timer_duration()
+            self._sync_deadlines()
             self._auto_mode = False
             self._reset_target_tracking()
         elif self._auto_mode and new.state in (AirconMode.COOL, AirconMode.DRY):
             target = self._valid_setpoint(new.attributes.get("temperature"))
-            if (
-                not self._climate_write_in_progress
-                and old is not None
-                and old.attributes.get("temperature") != target
-                and target is not None
-                and target != self._automatic_setpoint
-            ):
+            if not is_own and old is not None and old.attributes.get("temperature") != target and target is not None and target != self._automatic_setpoint:
                 self._adjusted_setpoint = target
-            if not self._climate_write_in_progress or target == self._automatic_setpoint:
+            if not is_own or target == self._automatic_setpoint:
                 self._observed_setpoint = target
         elif new.state in (AirconMode.AUTO, AirconMode.HEAT, AirconMode.HEAT_COOL, AirconMode.FAN_ONLY) and self._auto_mode:
             self._auto_mode = False
             self._reset_target_tracking()
 
-        if state_changed and self._initialized and not self._climate_write_in_progress:
-            self._schedule_evaluation("climate")
+        if state_changed and self._initialized and not is_own:
+            self._spawn_task(self._run_scheduled_evaluation("climate"), "home_rules climate")
 
     @callback
     def _async_handle_occupancy_change(self, event: Event[EventStateChangedData]) -> None:
-        old, new = event.data["old_state"], event.data["new_state"]
-        entity_id = event.data["entity_id"]
-        if entity_id.startswith("person.") and new is not None:
-            if not self._first_refresh_done or old is None:
-                return
-            previous, current = str(old.state).lower(), str(new.state).lower()
-            if previous != "home" and current == "home":
-                if unsub := self._arrival_unsubs.pop(entity_id, None):
-                    unsub()
-                arrived_at = new.last_changed
-
-                @callback
-                def confirmed() -> None:
-                    self._arrival_unsubs.pop(entity_id, None)
-                    state = self.hass.states.get(entity_id)
-                    if state is not None and str(state.state).lower() == "home" and state.last_changed == arrived_at:
-                        self._schedule_evaluation("arrival")
-
-                self._arrival_unsubs[entity_id] = async_track_same_state(
-                    self.hass,
-                    timedelta(minutes=1),
-                    confirmed,
-                    lambda _eid, _old, cur: cur is not None and str(cur.state).lower() == "home" and cur.last_changed == arrived_at,
-                    entity_id,
-                )
-            elif previous == "home" and current != "home":
-                if unsub := self._arrival_unsubs.pop(entity_id, None):
-                    unsub()
-                if self.warm_arrival_active and not self._someone_home():
-                    self._warm_arrival_expires_at = 0.0
-                    self._warm_arrival_reason = None
-                    self._track_task(self._notifications._reconcile_after_timer(), "home_rules warm arrival clear")
-            if self._initialized and entity_id == self.occupancy_entity_id:
-                self._async_confirm_occupancy_change(new)
+        old, new, entity_id = event.data["old_state"], event.data["new_state"], event.data["entity_id"]
+        if not self._first_refresh_done or old is None or new is None:
             return
-        if self._initialized and old != new:
-            self._async_confirm_occupancy_change(new)
+        old_occ, _ = parse_occupancy_state(entity_id, old)
+        new_occ, _ = parse_occupancy_state(entity_id, new)
 
-    @callback
-    def _async_confirm_occupancy_change(self, state: State | None) -> None:
-        if self._occupancy_confirmation_unsub is not None:
-            self._occupancy_confirmation_unsub()
-        expected = state.state if state is not None else None
+        def on_arrival() -> None:
+            self._pending_arrival = True
+            self._spawn_task(self._run_scheduled_evaluation("arrival"), "home_rules arrival")
 
-        @callback
-        def on_confirmed() -> None:
-            self._occupancy_confirmation_unsub = None
-            self._schedule_evaluation("occupancy")
+        if entity_id.startswith("zone."):
+            old_members = {str(p) for p in (old.attributes.get("persons") or ())}
+            new_members = {str(p) for p in (new.attributes.get("persons") or ())}
+            if old_occ is not None:
+                for member in new_members - old_members:
+                    self._track_confirmed(f"arrival:{member}", entity_id, 1.0, partial(self._zone_has_member, member), on_arrival)
+            for member in old_members - new_members:
+                self.cancel_utc_callback(f"arrival:{member}")
+        elif old_occ is False and new_occ is True:
+            self._track_confirmed(f"arrival:{entity_id}", entity_id, 1.0, partial(self._entity_has_occupancy, entity_id, True), on_arrival)
+        elif old_occ is True and new_occ is False:
+            self.cancel_utc_callback(f"arrival:{entity_id}")
 
-        self._occupancy_confirmation_unsub = async_track_same_state(
-            self.hass,
-            timedelta(minutes=c.DEFAULT_OCCUPANCY_CONFIRMATION_MINUTES),
-            on_confirmed,
-            lambda _eid, _old, new: (new.state if new is not None else None) == expected,
-            self.occupancy_entity_id,
-        )
+        if new_occ is False and self.warm_arrival_active:
+            self._warm_arrival_expires_at, self._warm_arrival_reason = 0.0, None
+            self._spawn_task(self._notifications._reconcile_after_timer(), "home_rules warm arrival clear")
+
+        if self._initialized and old_occ != new_occ and new_occ is not None:
+            self._track_confirmed(
+                "occupancy-confirm",
+                entity_id,
+                c.DEFAULT_OCCUPANCY_CONFIRMATION_MINUTES,
+                partial(self._entity_has_occupancy, entity_id, new_occ),
+                lambda: self._spawn_task(self._run_scheduled_evaluation("occupancy"), "home_rules occupancy"),
+            )
+
+    @staticmethod
+    def _zone_has_member(member: str, state: State | None) -> bool:
+        return state is not None and member in (state.attributes.get("persons") or ())
+
+    @staticmethod
+    def _entity_has_occupancy(entity_id: str, expected: bool, state: State | None) -> bool:
+        return parse_occupancy_state(entity_id, state)[0] is expected
 
     async def _run_scheduled_evaluation(self, trigger: str) -> None:
         try:
@@ -498,19 +520,40 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         except UpdateFailed as err:
             self.async_set_update_error(err)
 
-    @callback
-    def _schedule_evaluation(self, trigger: str) -> None:
-        self._track_task(self._run_scheduled_evaluation(trigger), f"home_rules {trigger}")
-
     async def async_run_evaluation(self, trigger: str = "manual") -> None:
         self.async_set_updated_data(await self._evaluate_with_error_handling(trigger))
 
-    def _sync_pending_action_callback(self) -> None:
-        self.cancel_utc_callback("pending-action")
-        if self._session.pending_action is None or self._session.pending_at <= 0:
-            return
-        deadline = dt_util.utc_from_timestamp(max(dt_util.utcnow().timestamp(), self._session.pending_at))
-        self.schedule_utc_callback("pending-action", deadline, lambda: self._run_scheduled_evaluation("pending_action"))
+    async def async_run_shade_evaluation(self, trigger: str) -> None:
+        async with self._lock:
+            if self._quiescing:
+                return
+            result = await self._shade.evaluate(trigger)
+            # Update listeners directly so daytime sun/cover events do not reset the aircon poll timer.
+            self.data = replace(self.data, shade_phase=result.phase, shade_decision=result.reason)
+            self.async_update_listeners()
+            try:
+                home, timer = self._inputs.build()
+            except ConfigEntryNotReady, HomeAssistantError, ValueError:
+                climate = self._climate_state()
+                mode = AirconMode.OFF if climate is not None and str(climate.state).lower().strip() == AirconMode.OFF else AirconMode.UNKNOWN
+                home = HomeInput(mode, False, 0.0, 0.0, False, None, None, False, False, False, False, temperature_available=False, humidity_available=False)
+                timer = None
+            await self._notifications.sync_live_activity(home, timer)
+            self._schedule_save()
+
+    def _sync_deadlines(self) -> None:
+        now = dt_util.utcnow()
+        pending_dt = dt_util.utc_from_timestamp(self._session.pending_at) if self._session.pending_action is not None and self._session.pending_at > 0 else None
+        for key, deadline, trigger in (("pending-action", pending_dt, "pending_action"), ("aircon-timer", self._aircon_timer_finishes_at, "timer_expiry")):
+            if deadline is None:
+                self._fired_deadlines.pop(key, None)
+                self.cancel_utc_callback(key)
+            elif deadline > now or self._fired_deadlines.get(key) != deadline:
+                self.schedule_utc_callback(key, max(now, deadline), partial(self._fire_deadline, key, deadline, trigger))
+
+    async def _fire_deadline(self, key: str, deadline: datetime, trigger: str) -> None:
+        self._fired_deadlines[key] = deadline
+        await self._run_scheduled_evaluation(trigger)
 
     async def _async_update_data(self) -> CoordinatorData:
         return await self._evaluate_with_error_handling("poll")
@@ -520,17 +563,22 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             return await self._evaluate(trigger)
         except ConfigEntryNotReady as err:
             raise UpdateFailed(str(err)) from err
+        except _InputIssueError as err:
+            raise UpdateFailed(translation_domain=c.DOMAIN, translation_key="update_failed", translation_placeholders={"error": str(err)}) from err
         except Exception as err:
             self._create_issue(c.ISSUE_RUNTIME, {"error": str(err)})
             raise UpdateFailed(translation_domain=c.DOMAIN, translation_key="update_failed", translation_placeholders={"error": str(err)}) from err
 
     async def _evaluate(self, trigger: str) -> CoordinatorData:
         async with self._lock:
-            now = dt_util.utcnow().isoformat()
+            if self._quiescing:
+                return self.data
+            now_dt = dt_util.utcnow()
+            now = now_dt.isoformat()
             self._fallback_inputs = {}
-            self._clear_issue(c.ISSUE_ENTITY_UNAVAILABLE)
             home, _ = self._inputs.build()
             params = self.parameters
+            smoothed_gen = self._inputs.smoothed_generation(home.generation, home.now)
             self._reconcile_observed_aircon(home)
             if (
                 not self._initialized
@@ -552,14 +600,13 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
                 and (not home.have_solar or home.grid_usage > 0 or home.battery_discharge > 0)
             ):
                 home = replace(home, solar_forecast_recovery=await self._inputs.solar_forecast_recovery(params, home.aircon_mode))
-            if trigger == "climate":
+            if trigger != "poll":
                 home = replace(home, count_power_tolerance=False)
             if home.aircon_mode is AirconMode.OFF:
                 self._clear_aircon_timer()
                 home = replace(home, timer=False, timer_expired=False)
 
             current = current_state(home)
-            smoothed_gen = self._inputs.smoothed_generation(home.generation)
             decision_home = replace(home, generation=smoothed_gen)
             if not self._initialized:
                 self._initialized = True
@@ -577,7 +624,7 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             if monitor_stop:
                 self._session.reactivate_at = previous_reactivate_at
             if reason == R_TIMER_EXPIRED and self._aircon_timer_finishes_at is None:
-                self._aircon_timer_finishes_at = dt_util.utcnow()
+                self._aircon_timer_finishes_at = now_dt
 
             previous = self._session.last
             applied = apply_adjustment(self._session, current, adjustment)
@@ -586,10 +633,8 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             if not applied:
                 raise HomeAssistantError("failed to apply adjustment")
 
-            target_reactivate_at = self._session.reactivate_at
-            next_last = self._session.last
-            stopping_auto = adjustment is HomeOutput.OFF and home.aircon_mode is not AirconMode.OFF and self.control_mode is c.ControlMode.AUTOMATIC
-            if stopping_auto:
+            target_reactivate_at, next_last = self._session.reactivate_at, self._session.last
+            if adjustment is HomeOutput.OFF and home.aircon_mode is not AirconMode.OFF and self.control_mode is c.ControlMode.AUTOMATIC:
                 intent = {
                     "reason": reason,
                     "run_id": self.aircon_run_id(self._aircon_run_started_at) if self._aircon_run_started_at else None,
@@ -597,8 +642,7 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
                 }
                 self._stop_intent = intent
                 # Never persist a stop cooldown or OFF session before climate.turn_off is observed.
-                self._session.last = previous
-                self._session.reactivate_at = previous_reactivate_at
+                self._session.last, self._session.reactivate_at = previous, previous_reactivate_at
                 await self._save_state()
                 if self.control_mode is not c.ControlMode.AUTOMATIC or self._stop_intent is not intent or not self._observed_aircon_running:
                     if self._stop_intent is intent:
@@ -610,11 +654,10 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             try:
                 await self._execute_adjustment(adjustment, target_temperature)
             except Exception:
-                self._session.last = previous
-                self._session.failed_to_change = 0
+                self._expected_climate = None
+                self._session.last, self._session.failed_to_change = previous, 0
                 if adjustment is HomeOutput.OFF:
-                    self._stop_intent = None
-                    self._session.reactivate_at = previous_reactivate_at
+                    self._stop_intent, self._session.reactivate_at = None, previous_reactivate_at
                 await self._save_state()
                 raise
 
@@ -686,11 +729,10 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             )
             self._last_record = record
             self._recent.appendleft(record)
-            await self._save_state()
-            self.hass.bus.async_fire(c.EVENT_EVALUATION, record)
-            self._sync_pending_action_callback()
+            self._schedule_save()
+            self._sync_deadlines()
             for issue in _CLEAR_ISSUES:
-                self._clear_issue(issue)
+                self._clear_issue(issue, force=not self._first_refresh_done)
             self._first_refresh_done = True
             return CoordinatorData(
                 mode=mode,
@@ -699,7 +741,6 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
                 solar_available=home.have_solar,
                 auto_mode=self._auto_mode,
                 timer_finishes_at=timer,
-                last_evaluated=now,
                 last_changed=self._last_changed,
                 shade_phase=shade_result.phase,
                 shade_decision=shade_result.reason,
@@ -714,22 +755,22 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             self._manual_comfort_reached = True
 
     def _update_warm_arrival(self, home: HomeInput, adjustment: HomeOutput, reason: str, trigger: str) -> None:
+        is_arrival = trigger == "arrival" or self._pending_arrival
+        self._pending_arrival = False
         still_warm = (
             self.control_mode is c.ControlMode.AUTOMATIC
             and home.enabled
             and home.cooling_enabled
             and home.aircon_mode is AirconMode.OFF
-            and self._someone_home()
+            and self.is_someone_home()
             and home.temperature_available
             and home.temperature is not None
             and home.temperature >= self.parameters.temperature_threshold
         )
-        if trigger == "arrival" and still_warm and adjustment is HomeOutput.NO_CHANGE:
-            self._warm_arrival_expires_at = dt_util.utcnow().timestamp() + c.WARM_ARRIVAL_MINUTES * 60
-            self._warm_arrival_reason = reason
+        if is_arrival and still_warm and adjustment is HomeOutput.NO_CHANGE:
+            self._warm_arrival_expires_at, self._warm_arrival_reason = dt_util.utcnow().timestamp() + c.WARM_ARRIVAL_MINUTES * 60, reason
         elif not still_warm:
-            self._warm_arrival_expires_at = 0.0
-            self._warm_arrival_reason = None
+            self._warm_arrival_expires_at, self._warm_arrival_reason = 0.0, None
 
     def _sync_on_startup(self, current: HomeOutput, home: HomeInput) -> None:
         if (
@@ -747,8 +788,10 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             self._session.last = current
 
     async def _call_service(self, domain: str, service: str, data: dict[str, Any]) -> None:
+        ctx = Context()
+        self._own_contexts.append(ctx.id)
         try:
-            await self.hass.services.async_call(domain, service, data, blocking=True)
+            await self.hass.services.async_call(domain, service, data, blocking=True, context=ctx)
         except ServiceValidationError as err:
             raise HomeAssistantError(f"service call failed: {err}") from err
 
@@ -757,15 +800,16 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         self._automatic_setpoint = target_temperature
         state = self.hass.states.get(climate)
         self._observed_setpoint = self._valid_setpoint(state.attributes.get("temperature")) if state is not None else None
-        self._climate_write_in_progress = True
+        self._expected_climate = (mode, target_temperature, dt_util.utcnow().timestamp() + _CLIMATE_WRITE_EXPECT_SECONDS)
         try:
             if mode is not None:
                 await self._call_service("climate", "set_hvac_mode", {"entity_id": climate, "hvac_mode": mode})
             await self._call_service("climate", "set_temperature", {"entity_id": climate, "temperature": target_temperature})
-        finally:
-            self._climate_write_in_progress = False
-            if (state := self.hass.states.get(climate)) is not None and self._valid_setpoint(state.attributes.get("temperature")) == target_temperature:
-                self._observed_setpoint = target_temperature
+        except Exception:
+            self._expected_climate = None
+            raise
+        if (state := self.hass.states.get(climate)) is not None and self._valid_setpoint(state.attributes.get("temperature")) == target_temperature:
+            self._observed_setpoint = target_temperature
 
     async def _execute_adjustment(self, adjustment: HomeOutput, target_temperature: float) -> None:
         if adjustment in (HomeOutput.NO_CHANGE, HomeOutput.RESET, HomeOutput.DISABLED):
@@ -777,11 +821,8 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             if adjustment in (HomeOutput.COOL, HomeOutput.DRY):
                 await self._set_climate_target(target_temperature, adjustment.value.lower())
             elif adjustment is HomeOutput.OFF:
-                self._climate_write_in_progress = True
-                try:
-                    await self._call_service("climate", "turn_off", {"entity_id": climate})
-                finally:
-                    self._climate_write_in_progress = False
+                self._expected_climate = (AirconMode.OFF.value, None, dt_util.utcnow().timestamp() + _CLIMATE_WRITE_EXPECT_SECONDS)
+                await self._call_service("climate", "turn_off", {"entity_id": climate})
         else:
             return
         if adjustment is HomeOutput.TIMER:
@@ -799,13 +840,6 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
     def _aircon_timer_duration(self) -> timedelta:
         return timedelta(minutes=max(1, int(self.config_entry.options.get(c.CONF_AIRCON_TIMER_DURATION, c.DEFAULT_AIRCON_TIMER_DURATION))))
 
-    def _evaluation_aligned_deadline(self, requested: datetime) -> datetime:
-        interval = max(60, int(self.config_entry.options.get(c.CONF_EVAL_INTERVAL, c.DEFAULT_EVAL_INTERVAL)))
-        for record in self._recent:
-            if record.get("trigger") == "poll" and (anchor := _parse_dt(record.get("time"))) is not None:
-                return anchor + timedelta(seconds=max(0, ceil((requested - anchor).total_seconds() / interval)) * interval)
-        return requested
-
     def _remember_aircon_run_start(self) -> None:
         if (climate := self._climate_state()) is not None and climate.state not in _INACTIVE_STATES:
             self._aircon_run_started_at = self._aircon_run_started_at or climate.last_changed
@@ -813,44 +847,50 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
     def _ensure_aircon_timer(self) -> None:
         self._remember_aircon_run_start()
         if self._aircon_timer_finishes_at is None and self._aircon_run_started_at is not None:
-            self._aircon_timer_finishes_at = self._evaluation_aligned_deadline(self._aircon_run_started_at + self._aircon_timer_duration())
+            self._aircon_timer_finishes_at = self._aircon_run_started_at + self._aircon_timer_duration()
+            self._sync_deadlines()
 
     def _clear_aircon_timer(self) -> None:
         self._aircon_timer_finishes_at = None
         self._session.manual_seen_home = False
+        self.cancel_utc_callback("aircon-timer")
 
-    async def _save_state(self) -> None:
+    def _build_stored_state(self) -> dict[str, Any]:
         session = asdict(self._session)
         session["last"] = self._session.last.value if self._session.last else None
-        history_size = max(1, int(self.config_entry.options.get(c.CONF_SMOOTHING_WINDOW, c.DEFAULT_SMOOTHING_WINDOW)))
         controls = {"mode": self.control_mode.value, c.CONF_POWER_POLICY: self.power_policy.value, **{key: getattr(self, attr) for attr, key, _ in _BOOL_CONTROLS}}
-        await self._store.async_save(
-            {
-                "controls": controls,
-                "session": session,
-                "auto_mode": self._auto_mode,
-                "last_changed": self._last_changed,
-                "recent_evaluations": list(self._recent)[:history_size],
-                "aircon_run_started_at": self._aircon_run_started_at and self._aircon_run_started_at.isoformat(),
-                "aircon_timer_finishes_at": self._aircon_timer_finishes_at and self._aircon_timer_finishes_at.isoformat(),
-                "observed_aircon_running": self._observed_aircon_running,
-                "stop_intent": self._stop_intent,
-                "completed_at": self._completed_at and self._completed_at.isoformat(),
-                "completed_run_id": self._completed_run_id,
-                "completion_stop_reason": self._completion_stop_reason,
-                "manual_comfort_armed": self._manual_comfort_armed,
-                "manual_comfort_reached": self._manual_comfort_reached,
-                "warm_arrival_expires_at": self._warm_arrival_expires_at,
-                "warm_arrival_reason": self._warm_arrival_reason,
-                "automatic_setpoint": self._automatic_setpoint,
-                "adjusted_setpoint": self._adjusted_setpoint,
-                "parameters": dict(self._parameters),
-                "shade": self._shade.stored_state(),
-                **self._notifications.stored_state(),
-            }
-        )
+        return {
+            "controls": controls,
+            "session": session,
+            "auto_mode": self._auto_mode,
+            "last_changed": self._last_changed,
+            "recent_evaluations": list(self._recent)[:10],
+            **{key: (val := getattr(self, attr)) and val.isoformat() for attr, key in _DT_STATE_FIELDS},
+            "observed_aircon_running": self._observed_aircon_running,
+            "stop_intent": self._stop_intent,
+            "completed_run_id": self._completed_run_id,
+            "completion_stop_reason": self._completion_stop_reason,
+            "manual_comfort_armed": self._manual_comfort_armed,
+            "manual_comfort_reached": self._manual_comfort_reached,
+            "warm_arrival_expires_at": self._warm_arrival_expires_at,
+            "warm_arrival_reason": self._warm_arrival_reason,
+            "automatic_setpoint": self._automatic_setpoint,
+            "adjusted_setpoint": self._adjusted_setpoint,
+            "parameters": dict(self._parameters),
+            "shade": self._shade.stored_state(),
+            **self._notifications.stored_state(),
+        }
+
+    def _schedule_save(self) -> None:
+        self._store.async_delay_save(self._build_stored_state, c.STORAGE_SAVE_DELAY_SECONDS)
+
+    async def _save_state(self) -> None:
+        await self._store.async_save(self._build_stored_state())
 
     def _create_issue(self, issue: str, placeholders: dict[str, str]) -> None:
+        if self._active_issues.get(issue) == placeholders:
+            return
+        self._active_issues[issue] = dict(placeholders)
         ir.async_create_issue(
             self.hass,
             c.DOMAIN,
@@ -862,7 +902,10 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             translation_placeholders=placeholders,
         )
 
-    def _clear_issue(self, issue: str) -> None:
+    def _clear_issue(self, issue: str, *, force: bool = False) -> None:
+        if not force and issue not in self._active_issues:
+            return
+        self._active_issues.pop(issue, None)
         ir.async_delete_issue(self.hass, c.DOMAIN, f"{self.config_entry.entry_id}_{issue}")
 
 

@@ -52,10 +52,10 @@ class TokenInfo:
 
 
 def mobile_app_live_activity_support(hass: Any, service: str) -> bool | None:
-    """Return True/False if mobile_app knows Live Activity support, or None if unavailable."""
+    """Return True/False if mobile_app knows Live Activity support, or None if unavailable/loading."""
     mobile_app = hass.data.get("mobile_app")
     if not isinstance(mobile_app, Mapping):
-        return True
+        return None
     entries = mobile_app.get("config_entries")
     targets = getattr(mobile_app.get("notify"), "registered_targets", None)
     if not isinstance(targets, Mapping) or not isinstance(entries, Mapping):
@@ -169,12 +169,12 @@ class NotificationController:
                     state.phase = "active"
                     if token is not None:
                         state.token_seen, state.token_expires_at = True, token.expires_at
-                    await self.coordinator._save_state()
+                    self.coordinator._schedule_save()
                 elif state.phase in ("active", "completed") and token is not None and not token.active and state.token_seen and state.token_expires_at > now:
                     if state.episode and state.episode not in state.dismissed_episodes:
                         state.dismissed_episodes.append(state.episode)
                     state.phase = "dismissed"
-                    await self.coordinator._save_state()
+                    self.coordinator._schedule_save()
             candidate = self._select_candidate(candidates, state)
             if candidate is None:
                 await self._reconcile_clear(service, token, now)
@@ -287,7 +287,7 @@ class NotificationController:
                 and home.enabled
                 and home.cooling_enabled
                 and coord.control_mode is c.ControlMode.AUTOMATIC
-                and coord._someone_home()
+                and coord.is_someone_home()
                 and home.temperature is not None
                 and home.temperature >= coord.parameters.temperature_threshold
             ):
@@ -333,7 +333,7 @@ class NotificationController:
         if state is not None and state.phase == "dismissed" and not token_active:
             if removed or not state.dismissed_episodes:
                 self.live_activity_states.pop(service, None)
-                await self.coordinator._save_state()
+                self.coordinator._schedule_save()
             return
 
         state = state or LiveActivityState(phase="clearing", started_at=now)
@@ -344,11 +344,11 @@ class NotificationController:
             late_start_pending = state.phase in ("starting", "clearing") and state.start_attempts > 0 and not state.token_seen and now - state.started_at < _MAX_CLEAR_AGE_SECONDS
             if not late_start_pending:
                 self._retire_or_keep_dismissed(service, state, removed=removed)
-                await self.coordinator._save_state()
+                self.coordinator._schedule_save()
                 return
             state.phase = "clearing"
             self.live_activity_states[service] = state
-            await self.coordinator._save_state()
+            self.coordinator._schedule_save()
             if now - state.started_at < _START_RETRY_SECONDS:
                 self._schedule_timer(f"live-clear:{service}", _START_HANDSHAKE_SECONDS)
             return
@@ -363,7 +363,7 @@ class NotificationController:
         if token is None:
             if sent:
                 self._retire_or_keep_dismissed(service, state, removed=removed)
-            await self.coordinator._save_state()
+            self.coordinator._schedule_save()
             return
         if after is not None and not after.active:
             self._retire_or_keep_dismissed(service, state, removed=removed)
@@ -373,7 +373,7 @@ class NotificationController:
             else:
                 delay = _START_HANDSHAKE_SECONDS if now - state.started_at < _START_RETRY_SECONDS else self._metric_interval()
                 self._schedule_timer(f"live-clear:{service}", delay)
-        await self.coordinator._save_state()
+        self.coordinator._schedule_save()
 
     async def _reconcile_candidate(self, service: str, candidate: ActivityCandidate, token: TokenInfo | None, now: float) -> None:
         state = self.live_activity_states.get(service)
@@ -385,7 +385,7 @@ class NotificationController:
                 state.phase = "active"
                 state.token_seen = True
                 state.token_expires_at = token.expires_at
-                await self.coordinator._save_state()
+                self.coordinator._schedule_save()
             elif token is not None and state.start_attempts > 0 and not state.token_seen and now - state.started_at < _START_RETRY_SECONDS:
                 state.phase = "starting"
             else:
@@ -397,10 +397,10 @@ class NotificationController:
                 state.phase = "active"
                 state.token_seen = True
                 state.token_expires_at = token.expires_at
-                await self.coordinator._save_state()
+                self.coordinator._schedule_save()
             elif token is None and now - state.started_at >= _START_HANDSHAKE_SECONDS:
                 state.phase = "active"
-                await self.coordinator._save_state()
+                self.coordinator._schedule_save()
             else:
                 elapsed = now - state.started_at
                 if elapsed >= _START_RETRY_SECONDS and state.start_attempts < _MAX_START_ATTEMPTS:
@@ -409,7 +409,7 @@ class NotificationController:
                     await self.coordinator._save_state()
                     if await self._send_candidate(service, state, candidate, start=True):
                         state.last_attempted_at = now
-                    await self.coordinator._save_state()
+                    self.coordinator._schedule_save()
                 if state.start_attempts < _MAX_START_ATTEMPTS or now - state.started_at < _START_HANDSHAKE_SECONDS:
                     self._schedule_timer(f"live-handshake:{service}", _START_HANDSHAKE_SECONDS)
                 return
@@ -423,7 +423,7 @@ class NotificationController:
                     # Token expired or missing from Core: fall through to guarded START instead of sending UPDATE.
                     self.live_activity_states.pop(service, None)
                     state = None
-                    await self.coordinator._save_state()
+                    self.coordinator._schedule_save()
             if state is not None:
                 await self._update_candidate(service, state, candidate, now)
                 return
@@ -448,9 +448,10 @@ class NotificationController:
             new_state.last_attempted_at = now
             if new_state.phase == "starting":
                 self._schedule_timer(f"live-handshake:{service}", _START_HANDSHAKE_SECONDS)
+            self.coordinator._schedule_save()
         else:
             self._retire_or_keep_dismissed(service, new_state, removed=False)
-        await self.coordinator._save_state()
+            await self.coordinator._save_state()
 
     async def _update_candidate(self, service: str, state: LiveActivityState, candidate: ActivityCandidate, now: float) -> None:
         alert_due = candidate.alert_key is not None and candidate.alert_key != state.comfort_alert_attempted
@@ -461,11 +462,11 @@ class NotificationController:
         if skip_send:
             if (state.kind, state.episode) != (candidate.kind, candidate.episode):
                 state.kind, state.episode = candidate.kind, candidate.episode
-                await self.coordinator._save_state()
+                self.coordinator._schedule_save()
             return
         if await self._send_candidate(service, state, candidate, start=False, alert=alert_due):
             state.last_attempted_at = now
-            await self.coordinator._save_state()
+            self.coordinator._schedule_save()
 
     async def _send_candidate(self, service: str, state: LiveActivityState, candidate: ActivityCandidate, *, start: bool, alert: bool = False) -> bool:
         alert = alert or (start and candidate.alert_key is not None and candidate.alert_key != state.comfort_alert_attempted)
@@ -518,7 +519,7 @@ class NotificationController:
                 if climate is not None and str(climate.state).lower().strip() == AirconMode.OFF:
                     home = HomeInput(AirconMode.OFF, False, 0.0, 0.0, False, None, None, False, False, False, False, temperature_available=False, humidity_available=False)
                     await self.sync_live_activity(home, None)
-                    await self.coordinator._save_state()
+                    self.coordinator._schedule_save()
                 else:
                     await self._clear_expired_without_climate()
                 return
@@ -526,7 +527,7 @@ class NotificationController:
                 await self._clear_expired_without_climate()
                 return
             await self.sync_live_activity(home, timer)
-            await self.coordinator._save_state()
+            self.coordinator._schedule_save()
 
     def _metric_interval(self) -> float:
         return max(60.0, float(self.coordinator.config_entry.options.get(c.CONF_EVAL_INTERVAL, c.DEFAULT_EVAL_INTERVAL)))

@@ -36,7 +36,7 @@ The integration starts in **Monitor** mode so decisions can be checked before Ho
 ### Aircon
 
 `select.home_rules_control_mode` chooses whether Home Rules is disabled, observes decisions, or applies them automatically.
-`select.home_rules_power_policy` chooses:
+`select.home_rules_automatic_power_use` chooses:
 
 - **Solar only**: starts require sufficient solar and no paid-power import above tolerance.
 - **Solar with battery/grid run-on**: a solar-started run can continue for the configured run-on allowance after solar falls away.
@@ -88,8 +88,8 @@ Live Activity dispatch is an attempt, not a delivery guarantee, and diagnostics 
 
 ### Solar shading
 
-Enable **Automatic Sun Shading** and select the morning curtain, afternoon curtain, and optional in-use media player.
-Home Rules calculates today's exact one-minute solar arc, closes the relevant curtain, hands over during the overlap, and restores only curtains it closed at the evening boundary.
+Enable **Automatic Sun Shading** and select the morning curtain, afternoon curtain, and optional room in-use binary sensor (`binary_sensor` or `input_boolean`).
+Home Rules reads `sun.sun`, closes the relevant curtain, hands over during the overlap, and restores only curtains it closed at the evening boundary.
 
 Manual cover changes are retained.
 When room use or manual ownership blocks an automatic evening restore, the condition appears in the same Live Activity for 15 minutes.
@@ -105,8 +105,8 @@ Battery power should be positive when discharging; use the invert option if the 
 
 ## Diagnostics
 
-`sensor.home_rules_decision` includes current inputs, the selected rule, and recent evaluations.
-Integration diagnostics include controls, policy, recent shade decisions, Live Activity recipient state aliases, token expiry, and bounded dispatch outcomes.
+`sensor.home_rules_decision` shows the current decision and excludes its diagnostic attributes from Recorder history.
+Integration diagnostics include controls, policy, recent aircon and shade evaluations, Live Activity recipient state aliases, token expiry, and bounded dispatch outcomes.
 Recipient identifiers and raw tokens are redacted.
 
 ## Development

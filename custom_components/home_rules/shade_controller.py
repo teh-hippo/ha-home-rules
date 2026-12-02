@@ -1,16 +1,16 @@
 from collections import deque
 from collections.abc import Mapping
 from contextlib import suppress
-from dataclasses import replace
 from datetime import date, datetime, time, timedelta
+from functools import partial
 from math import isfinite
 from typing import TYPE_CHECKING, Any
 
-from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.event import async_track_state_change_event
-from homeassistant.helpers.sun import get_astral_event_date, get_astral_observer
+from homeassistant.helpers.sun import get_astral_observer
 from homeassistant.util import dt as dt_util
 
 from . import const as c
@@ -30,6 +30,8 @@ _SCALAR_FIELDS = ("overlap_started_at", "manual_override_phase", "handled_evenin
 _FALLBACK_ARC_TIMES = {"morning": time(9, 30), "afternoon": time(14, 0), "evening": time(17, 0)}
 _ARC_ACTIONS = {ShadePhase.MORNING: "Close the verandah curtain", ShadePhase.AFTERNOON_OVERLAP: "Close both curtains", ShadePhase.AFTERNOON: "Close the backyard curtain"}
 _VALID_PHASES = {phase.value for phase in ShadePhase}
+_UNAVAILABLE = {STATE_UNKNOWN, STATE_UNAVAILABLE}
+_MOVING = {"opening", "closing"}
 
 
 class ShadeController:
@@ -53,7 +55,6 @@ class ShadeController:
         self.restore_prompt_transition: str | None = None
         self.restore_prompt_covers: list[str] = []
         self.restore_prompt_expires_at = 0.0
-        self.write_in_progress = self.room_was_in_use_at_startup = self.initial_state_reconciled = False
         self.arc_time_cache: dict[date, dict[str, time]] = {}
         self._unsub: CALLBACK_TYPE | None = None
         self._scheduled_evening_at: datetime | None = None
@@ -133,7 +134,6 @@ class ShadeController:
         }
 
     def subscribe(self) -> None:
-        self.room_was_in_use_at_startup = self.room_in_use()
         if self.morning_cover_entity_id and self.afternoon_cover_entity_id:
             entities = [eid for eid in (c.SUN_ENTITY_ID, self.morning_cover_entity_id, self.afternoon_cover_entity_id, self.room_in_use_entity_id) if eid]
             self._unsub = async_track_state_change_event(self.coordinator.hass, list(dict.fromkeys(entities)), self.handle_change)
@@ -152,11 +152,11 @@ class ShadeController:
         if not (entity_id := self.room_in_use_entity_id):
             return False
         state = self.coordinator.hass.states.get(entity_id)
-        return True if state is None or str(state.state).lower() in {STATE_UNKNOWN, STATE_UNAVAILABLE} else str(state.state).lower() != "off"
+        return state is not None and str(state.state).lower() == STATE_ON
 
     def cover_position(self, entity_id: str) -> int | None:
         state = self.coordinator.hass.states.get(entity_id)
-        if state is None or str(state.state).lower() in {STATE_UNKNOWN, STATE_UNAVAILABLE}:
+        if state is None or str(state.state).lower() in _UNAVAILABLE:
             return None
         pos = state.attributes.get("current_position")
         return int(pos) if isinstance(pos, (int, float)) else (0 if state.state == "closed" else 100 if state.state == "open" else None)
@@ -179,12 +179,23 @@ class ShadeController:
             return self.arc_time_cache[today]
         observer, solar_noon, azimuth, elevation = self._astral(today)
         start = datetime.combine(today, time(), tzinfo=dt_util.now().tzinfo)
-        samples = [(pt, azimuth(observer, pt), elevation(observer, pt)) for m in range(24 * 60) for pt in (start + timedelta(minutes=m),)]
+        coarse = [(m, azimuth(observer, pt), elevation(observer, pt)) for m in range(0, 24 * 60, 10) for pt in (start + timedelta(minutes=m),)]
         results: dict[str, time] = {}
         for key, target, morning in (("morning", self.morning_azimuth, True), ("afternoon", self.afternoon_azimuth, False), ("evening", self.evening_azimuth, False)):
             min_el = self.minimum_morning_elevation if morning else 0
-            candidates = [(abs((az - target + 180) % 360 - 180), pt) for pt, az, el in samples if (pt <= solar_noon) is morning and el >= min_el]
-            results[key] = min(candidates, key=lambda item: item[0])[1].time().replace(tzinfo=None) if candidates else _FALLBACK_ARC_TIMES[key]
+            coarse_hits = [(abs((az - target + 180) % 360 - 180), m) for m, az, el in coarse if ((start + timedelta(minutes=m)) <= solar_noon) is morning and el >= min_el]
+            if coarse_hits:
+                best_m = min(coarse_hits, key=lambda item: item[0])[1]
+                lo, hi = max(0, best_m - 10), min(24 * 60 - 1, best_m + 10)
+            else:
+                lo, hi = 0, 24 * 60 - 1
+            fine = [
+                (abs((azimuth(observer, pt) - target + 180) % 360 - 180), pt)
+                for m in range(lo, hi + 1)
+                for pt in (start + timedelta(minutes=m),)
+                if (pt <= solar_noon) is morning and elevation(observer, pt) >= min_el
+            ]
+            results[key] = min(fine, key=lambda item: item[0])[1].time().replace(tzinfo=None) if fine else _FALLBACK_ARC_TIMES[key]
         self.arc_time_cache[today] = results
         return results
 
@@ -215,27 +226,20 @@ class ShadeController:
             raise ServiceValidationError(translation_domain=c.DOMAIN, translation_key="invalid_sun_arc")
         setattr(self, f"{key}_azimuth", target)
         self.arc_time_cache.clear()
+        # Reset crossing baseline so editing an arc time never synthesizes an evening restore.
+        self.observed_phase = None
         self._schedule_evening_boundary()
-        await self.coordinator._save_state()
+        self.coordinator._schedule_save()
         self.coordinator.async_update_listeners()
-        await self.run_evaluation("sun_arc")
+        await self.coordinator.async_run_shade_evaluation("sun_arc")
 
     async def set_overlap(self, value: float) -> None:
         if not isfinite(value) or not 0 <= value <= 120:
             raise ServiceValidationError(translation_domain=c.DOMAIN, translation_key="invalid_shade_overlap")
         self.overlap_minutes = value
-        await self.coordinator._save_state()
+        self.coordinator._schedule_save()
         self.coordinator.async_update_listeners()
-        await self.run_evaluation("overlap")
-
-    async def run_evaluation(self, trigger: str) -> None:
-        async with self.coordinator._lock:
-            result = await self.evaluate(trigger)
-            self.coordinator.data = replace(self.coordinator.data, shade_phase=result.phase, shade_decision=result.reason)
-            home, _ = self.coordinator._inputs.build()
-            await self.coordinator._notifications.sync_live_activity(home, self.coordinator._active_aircon_timer())
-            self.coordinator.async_update_listeners()
-            await self.coordinator._save_state()
+        await self.coordinator.async_run_shade_evaluation("overlap")
 
     async def evaluate(self, trigger: str = "poll") -> ShadeResult:
         self._reconcile_persisted_writes()
@@ -249,8 +253,7 @@ class ShadeController:
             az = float(raw) if sun is not None and isinstance(raw := sun.attributes.get("azimuth"), (int, float)) else None
             el = float(raw) if sun is not None and isinstance(raw := sun.attributes.get("elevation"), (int, float)) else None
             enabled = self.coordinator.automatic_sun_shading and self.coordinator.control_mode is not c.ControlMode.DISABLED
-            dawn = get_astral_event_date(self.coordinator.hass, "dawn")
-            daylight = None if sun is None else bool(sun.state == "above_horizon" or (dawn is not None and rising is True and dt_util.as_local(dawn) <= dt_util.now()))
+            daylight = None if sun is None else sun.state == "above_horizon"
             room_in_use = self.room_in_use()
             result = shade(self._shade_input(daylight, rising, az, el, enabled))
             pure_result = result
@@ -263,12 +266,8 @@ class ShadeController:
                 self.overlap_started_at = None
             self.recommended_result = result
             has_targets = result.morning_position is not None or result.afternoon_position is not None
-            result, transition = self._evening_transition_result(result, trigger, room_in_use, enabled)
+            result, transition = self._evening_transition_result(result, room_in_use, enabled)
             self._refresh_restore_prompt(pure_result.phase)
-            if enabled and not self.initial_state_reconciled and self.room_was_in_use_at_startup and self.close_target_mismatched(result):
-                self.manual_override_phase = result.phase.value
-            if enabled:
-                self.initial_state_reconciled = True
             if self.manual_override_phase == result.phase.value:
                 result = ShadeResult(ShadePhase.MANUAL, "Manual curtain choice retained", None, None)
             elif room_in_use and has_targets:
@@ -292,7 +291,7 @@ class ShadeController:
         self._recent.appendleft({"time": dt_util.utcnow().isoformat(), "trigger": trigger, "phase": result.phase.value, "reason": result.reason})
         return result
 
-    def _evening_transition_result(self, result: ShadeResult, trigger: str, room_in_use: bool, enabled: bool) -> tuple[ShadeResult, str | None]:
+    def _evening_transition_result(self, result: ShadeResult, room_in_use: bool, enabled: bool) -> tuple[ShadeResult, str | None]:
         now = dt_util.now()
         transition = f"{now.date().isoformat()}:evening"
         prev_day = dt_util.as_local(dt_util.utc_from_timestamp(self.observed_phase_at)).date() if self.observed_phase_at else None
@@ -300,7 +299,6 @@ class ShadeController:
             result.phase is ShadePhase.EVENING
             and self.observed_phase in {ShadePhase.AFTERNOON.value, ShadePhase.AFTERNOON_OVERLAP.value}
             and prev_day == now.date()
-            and trigger != "sun_arc"
             and self.handled_evening_transition != transition
             and enabled
             and self.coordinator.control_mode is c.ControlMode.AUTOMATIC
@@ -351,7 +349,7 @@ class ShadeController:
         now = dt_util.utcnow().timestamp()
         for eid, (target, expires_at, phase) in list(self.expected_positions.items()):
             state = self.coordinator.hass.states.get(eid)
-            if state is not None and str(state.state).lower() in {"opening", "closing"}:
+            if state is not None and str(state.state).lower() in _MOVING:
                 continue
             if self.cover_position(eid) == target:
                 self.expected_positions.pop(eid, None)
@@ -360,12 +358,7 @@ class ShadeController:
                 self.expected_positions.pop(eid, None)
         for eid in list(self.owned_closed_covers):
             state = self.coordinator.hass.states.get(eid)
-            if (
-                eid not in self.expected_positions
-                and state is not None
-                and str(state.state).lower() not in {STATE_UNKNOWN, STATE_UNAVAILABLE, "opening", "closing"}
-                and self.cover_position(eid) != 0
-            ):
+            if eid not in self.expected_positions and state is not None and str(state.state).lower() not in (_UNAVAILABLE | _MOVING) and self.cover_position(eid) != 0:
                 self.owned_closed_covers.pop(eid, None)
 
     def _record_home_rules_position(self, entity_id: str, target: int, phase: str | None) -> None:
@@ -373,12 +366,6 @@ class ShadeController:
             self.owned_closed_covers[entity_id] = {"phase": phase, "closed_at": dt_util.utcnow().timestamp()}
         elif target == 100:
             self.owned_closed_covers.pop(entity_id, None)
-
-    def close_target_mismatched(self, result: ShadeResult) -> bool:
-        return any(
-            target == 0 and (cur := self.cover_position(eid)) is not None and abs(cur - target) >= 1
-            for eid, target in ((self.morning_cover_entity_id, result.morning_position), (self.afternoon_cover_entity_id, result.afternoon_position))
-        )
 
     def _shade_input(self, above: bool | None, rising: object, az: float | None, el: float | None, enabled: bool, *, now: float | None = None) -> ShadeInput:
         return ShadeInput(
@@ -397,18 +384,17 @@ class ShadeController:
         )
 
     async def apply(self, result: ShadeResult) -> None:
-        self.write_in_progress = True
-        try:
-            for eid, target in ((self.morning_cover_entity_id, result.morning_position), (self.afternoon_cover_entity_id, result.afternoon_position)):
-                if target is None or (cur := self.cover_position(eid)) is None:
-                    continue
-                reversing = target == 100 and (pending := self.expected_positions.get(eid)) is not None and pending[0] == 0
-                if abs(cur - target) < 1 and not reversing:
-                    continue
-                self.expected_positions[eid] = (target, dt_util.utcnow().timestamp() + 120, result.phase.value)
-                await self.coordinator._call_service("cover", "set_cover_position", {"entity_id": eid, "position": target})
-        finally:
-            self.write_in_progress = False
+        for eid, target in ((self.morning_cover_entity_id, result.morning_position), (self.afternoon_cover_entity_id, result.afternoon_position)):
+            if target is None or (cur := self.cover_position(eid)) is None:
+                continue
+            pending = self.expected_positions.get(eid)
+            if pending is not None and pending[0] == target and f"shade-settle:{eid}" in self.coordinator._tracked_unsubs:
+                continue
+            reversing = target == 100 and pending is not None and pending[0] == 0
+            if abs(cur - target) < 1 and not reversing:
+                continue
+            self.expected_positions[eid] = (target, dt_util.utcnow().timestamp() + 120, result.phase.value)
+            await self.coordinator._call_service("cover", "set_cover_position", {"entity_id": eid, "position": target})
 
     @callback
     def handle_change(self, event: Event[EventStateChangedData]) -> None:
@@ -416,24 +402,49 @@ class ShadeController:
         if old is None or new is None or old == new:
             return
         eid = event.data["entity_id"]
-        expected_matched = False
         if eid in (self.morning_cover_entity_id, self.afternoon_cover_entity_id):
+            old_state, new_state = str(old.state).lower(), str(new.state).lower()
+            if new_state in (_UNAVAILABLE | _MOVING) or old_state in _UNAVAILABLE:
+                return
+            is_own_ctx = self.coordinator._is_own_context(new.context.id)
+            external_cmd = not is_own_ctx and (new.context.user_id is not None or new.context.parent_id is not None)
             expected = self.expected_positions.get(eid)
-            if expected is not None and dt_util.utcnow().timestamp() < expected[1]:
-                if self.cover_position(eid) == expected[0]:
+            now = dt_util.utcnow().timestamp()
+            pos = self.cover_position(eid)
+            if expected is not None and now < expected[1]:
+                if pos == expected[0]:
+                    self.coordinator.cancel_utc_callback(f"shade-settle:{eid}")
                     self.expected_positions.pop(eid, None)
                     self._record_home_rules_position(eid, expected[0], expected[2])
-                    expected_matched = True
-                if self.write_in_progress or str(new.state).lower() in {"opening", "closing"}:
                     return
-                if not expected_matched:
-                    self.expected_positions.pop(eid, None)
+                if not external_cmd:
+                    # Matter motors can emit a transient opposite state during travel; settle after 5s.
+                    self.coordinator.schedule_utc_callback(f"shade-settle:{eid}", dt_util.utcnow() + timedelta(seconds=5), partial(self._confirm_settled_mismatch, eid))
+                    return
+                self.coordinator.cancel_utc_callback(f"shade-settle:{eid}")
+                self.expected_positions.pop(eid, None)
             elif expected is not None:
                 self.expected_positions.pop(eid, None)
-            if not self.write_in_progress and not expected_matched:
+            if not is_own_ctx:
                 self.owned_closed_covers.pop(eid, None)
-                self.manual_override_phase = self.recommended_result.phase.value
-        self.coordinator._track_task(self.run_evaluation(f"state:{eid}"), f"home_rules shade {eid}")
+                if self.recommended_result.phase in (ShadePhase.MORNING, ShadePhase.AFTERNOON_OVERLAP, ShadePhase.AFTERNOON):
+                    self.manual_override_phase = self.recommended_result.phase.value
+        self.coordinator._spawn_task(self.coordinator.async_run_shade_evaluation(f"state:{eid}"), f"home_rules shade {eid}")
+
+    async def _confirm_settled_mismatch(self, eid: str) -> None:
+        expected = self.expected_positions.get(eid)
+        state = self.coordinator.hass.states.get(eid)
+        if expected is None or state is None or str(state.state).lower() in (_UNAVAILABLE | _MOVING):
+            return
+        if self.cover_position(eid) == expected[0]:
+            self.expected_positions.pop(eid, None)
+            self._record_home_rules_position(eid, expected[0], expected[2])
+            return
+        self.expected_positions.pop(eid, None)
+        self.owned_closed_covers.pop(eid, None)
+        if self.recommended_result.phase in (ShadePhase.MORNING, ShadePhase.AFTERNOON_OVERLAP, ShadePhase.AFTERNOON):
+            self.manual_override_phase = self.recommended_result.phase.value
+        await self.coordinator.async_run_shade_evaluation(f"settle:{eid}")
 
     def recommendation(self) -> str | None:
         if self.restore_prompt_transition and dt_util.utcnow().timestamp() < self.restore_prompt_expires_at:
@@ -468,7 +479,7 @@ class ShadeController:
 
     async def _handle_evening_boundary(self) -> None:
         self._scheduled_evening_at = None
-        await self.run_evaluation("sun_arc_boundary")
+        await self.coordinator.async_run_shade_evaluation("sun_arc_boundary")
 
     def _schedule_prompt_expiry(self) -> None:
         if self.restore_prompt_transition is None or self.restore_prompt_expires_at <= 0:
@@ -481,4 +492,4 @@ class ShadeController:
 
     async def _handle_prompt_expiry(self) -> None:
         self._scheduled_prompt_at = None
-        await self.run_evaluation("shade_prompt_expiry")
+        await self.coordinator.async_run_shade_evaluation("shade_prompt_expiry")

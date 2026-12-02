@@ -58,7 +58,7 @@ def shade(params: ShadeInput) -> ShadeResult:
         return ShadeResult(ShadePhase.NIGHT, "Sun below horizon; dawn/night automation owns curtains", None, None)
     if params.sun_rising:
         phase = ShadePhase.MORNING if params.sun_azimuth <= params.morning_azimuth and params.sun_elevation >= params.minimum_morning_elevation else ShadePhase.OPEN
-    elif params.sun_azimuth > params.afternoon_azimuth:
+    elif params.sun_azimuth < 180 or params.sun_azimuth > params.afternoon_azimuth:
         phase = ShadePhase.MORNING
     elif params.sun_azimuth <= params.evening_azimuth:
         phase = ShadePhase.EVENING

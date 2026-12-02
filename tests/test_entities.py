@@ -1,155 +1,133 @@
-"""Entity registration, state, and number parameter tests."""
+"""Entity snapshot, Recorder hygiene, ENUM/TIMESTAMP, and control tests."""
 
 from __future__ import annotations
 
-import json
+from datetime import timedelta
+from unittest.mock import patch
 
 import pytest
+from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
+from pytest_homeassistant.common import snapshot_platform
+
+from custom_components.home_rules.const import PLATFORMS
+from tests.conftest import FROZEN_TIME
 
 
-async def test_entities_register_on_setup(hass, loaded_entry) -> None:
-    entity_ids = [
-        "sensor.home_rules_mode",
-        "sensor.home_rules_action",
-        "sensor.home_rules_decision",
-        "sensor.home_rules_last_evaluated",
-        "sensor.home_rules_last_changed",
-        "sensor.home_rules_timer_countdown",
-        "sensor.home_rules_shade_phase",
-        "sensor.home_rules_shade_decision",
-        "binary_sensor.home_rules_solar_available",
-        "binary_sensor.home_rules_auto_mode",
-        "select.home_rules_control_mode",
-        "select.home_rules_power_policy",
-        "switch.home_rules_cooling_enabled",
-        "switch.home_rules_dry_mode_enabled",
-        "switch.home_rules_only_cool_when_home",
-        "switch.home_rules_stop_at_comfort_temperature",
-        "switch.home_rules_automatic_sun_shading",
-        "button.home_rules_evaluate_now",
-        "number.home_rules_afternoon_shade_overlap",
-        "time.home_rules_morning_sun_arc",
-        "time.home_rules_afternoon_sun_arc",
-        "time.home_rules_evening_sun_arc",
-    ]
-    for entity_id in entity_ids:
-        assert hass.states.get(entity_id) is not None
-    assert hass.states.get("sensor.home_rules_current_state") is None
-    assert hass.states.get("select.home_rules_control_mode").state == "monitor"
-    assert hass.states.get("select.home_rules_power_policy").state == "solar_only"
-    assert hass.states.get("switch.home_rules_cooling_enabled").state == "on"
-    assert hass.states.get("switch.home_rules_dry_mode_enabled").state == "on"
-    assert hass.states.get("switch.home_rules_only_cool_when_home").state == "off"
-    assert hass.states.get("switch.home_rules_stop_at_comfort_temperature").state == "off"
-    assert hass.states.get("switch.home_rules_automatic_sun_shading").state == "off"
-    assert hass.states.get("sensor.home_rules_shade_phase").state == "inputs_unavailable"
+@pytest.mark.parametrize("platform", PLATFORMS)
+async def test_platform_entities_snapshot(hass, entity_registry, mock_entry, freezer, snapshot, platform: Platform) -> None:
+    freezer.move_to(FROZEN_TIME)
+    with patch("custom_components.home_rules.const.PLATFORMS", [platform]):
+        assert await hass.config_entries.async_setup(mock_entry.entry_id)
+        await hass.async_block_till_done()
+        await snapshot_platform(hass, entity_registry, snapshot, mock_entry.entry_id)
+        assert await hass.config_entries.async_unload(mock_entry.entry_id)
+        await hass.async_block_till_done()
 
 
-async def test_all_entities_use_translation_key_not_name(hass, loaded_entry) -> None:
-    from custom_components.home_rules.entities import BINARY_SENSORS, NUMBERS, SENSORS, SHADE_TIMES, SWITCHES
+async def test_all_entities_use_translation_key_not_hardcoded_name_or_icon(hass, loaded_entry) -> None:
+    from custom_components.home_rules.entities import BINARY_SENSORS, NUMBERS, SELECTS, SENSORS, SHADE_TIMES, SWITCHES
 
-    for desc in (*SENSORS, *BINARY_SENSORS, *SWITCHES, *NUMBERS, *SHADE_TIMES):
-        assert desc.translation_key, f"{desc.key} missing translation_key"
-        assert not isinstance(desc.name, str), f"{desc.key} should not set name (use translation_key)"
-        assert desc.icon is None, f"{desc.key} should not set icon (use icons.json)"
-
-
-async def test_control_mode_selection_updates_state(hass, loaded_entry) -> None:
-    await hass.services.async_call("select", "select_option", {"entity_id": "select.home_rules_control_mode", "option": "automatic"}, blocking=True)
-    assert hass.states.get("select.home_rules_control_mode").state == "automatic"
+    for desc in (*SENSORS, *BINARY_SENSORS, *SELECTS, *SWITCHES, *NUMBERS, *SHADE_TIMES):
+        assert desc.translation_key
+        assert not isinstance(desc.name, str)
+        assert desc.icon is None
 
 
-async def test_decision_attributes_stay_below_recorder_limit(hass, loaded_entry) -> None:
-    for _ in range(12):
-        await loaded_entry.runtime_data.async_run_evaluation("test")
-    attributes = hass.states.get("sensor.home_rules_decision").attributes
-    assert len(attributes["recent"]) == 10
-    assert "parameters" not in attributes["recent"][0]
-    assert attributes["recent"][0]["time"] == loaded_entry.runtime_data.recent_evaluations[1]["time"]
-    assert "parameters" in attributes
-    assert len(json.dumps(attributes, separators=(",", ":")).encode()) < 16384
+async def test_removed_last_evaluated_and_decision_attributes_excluded_from_recorder(hass, mock_entry, freezer) -> None:
+    import homeassistant.components.recorder as rec_mod
+    from homeassistant.components.recorder import history as rec_history
+    from homeassistant.helpers.recorder import async_initialize_recorder
+    from homeassistant.setup import async_setup_component
+    from pytest_homeassistant.components.recorder.common import async_wait_recording_done
+
+    freezer.move_to(FROZEN_TIME)
+    with patch.object(rec_mod, "ALLOW_IN_MEMORY_DB", True):
+        async_initialize_recorder(hass)
+        assert await async_setup_component(hass, "recorder", {"recorder": {"db_url": "sqlite://", "commit_interval": 0}})
+        await hass.async_block_till_done()
+        assert await hass.config_entries.async_setup(mock_entry.entry_id)
+        await hass.async_block_till_done()
+        assert hass.states.get("sensor.home_rules_last_evaluated") is None
+
+        hass.states.async_set("sensor.temperature", "20", {"unit_of_measurement": "°C"})
+        await hass.services.async_call("button", "press", {"entity_id": "button.home_rules_evaluate_now"}, blocking=True)
+        await async_wait_recording_done(hass)
+
+        live_state = hass.states.get("sensor.home_rules_decision")
+        assert live_state is not None
+        assert "reason" in live_state.attributes
+        assert "recent" not in live_state.attributes
+
+        recorded = await hass.async_add_executor_job(
+            rec_history.get_significant_states,
+            hass,
+            FROZEN_TIME - timedelta(minutes=1),
+            None,
+            ["sensor.home_rules_decision"],
+        )
+        states = recorded.get("sensor.home_rules_decision", [])
+        assert len(states) >= 2
+        for rec_state in states:
+            assert "reason" not in rec_state.attributes
+            assert "control_mode" not in rec_state.attributes
+            assert "recent" not in rec_state.attributes
 
 
-async def test_renamed_labels_preserve_registered_entity_ids(hass, mock_entry) -> None:
-    from homeassistant.helpers import entity_registry as er
+async def test_timer_sensor_exposes_native_timestamp(hass, init_integration, freezer) -> None:
+    freezer.move_to(FROZEN_TIME)
+    await init_integration(climate="cool", generation="0", temperature="25", options={"aircon_timer_duration": 45})
+    state = hass.states.get("sensor.home_rules_timer_countdown")
+    assert state is not None
+    assert state.attributes["device_class"] == "timestamp"
+    parsed = dt_util.parse_datetime(state.state)
+    assert parsed == FROZEN_TIME + timedelta(minutes=45)
 
+    hass.states.async_set("climate.test", "off")
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.home_rules_timer_countdown").state == "unknown"
+
+
+async def test_renamed_entity_ids_preserved_by_unique_id(hass, mock_entry) -> None:
     from custom_components.home_rules.const import DOMAIN
 
     registry = er.async_get(hass)
-    for domain, key, object_id in (("number", "temperature_cool", "my_cooling_target"),):
-        registry.async_get_or_create(domain, DOMAIN, f"{mock_entry.entry_id}_{key}", config_entry=mock_entry, suggested_object_id=object_id)
+    registry.async_get_or_create("number", DOMAIN, f"{mock_entry.entry_id}_temperature_cool", config_entry=mock_entry, suggested_object_id="my_cooling_target")
     assert await hass.config_entries.async_setup(mock_entry.entry_id)
     await hass.async_block_till_done()
     assert hass.states.get("number.my_cooling_target") is not None
 
 
-async def test_set_number_entity_updates_parameter(hass, loaded_entry) -> None:
-    from homeassistant.const import ATTR_ENTITY_ID
+async def test_controls_and_paired_temperature_numbers(hass, loaded_entry) -> None:
+    await hass.services.async_call("select", "select_option", {ATTR_ENTITY_ID: "select.home_rules_control_mode", "option": "automatic"}, blocking=True)
+    assert hass.states.get("select.home_rules_control_mode").state == "automatic"
+    await hass.services.async_call("select", "select_option", {ATTR_ENTITY_ID: "select.home_rules_automatic_power_use", "option": "allow_battery_grid"}, blocking=True)
+    assert hass.states.get("select.home_rules_automatic_power_use").state == "allow_battery_grid"
 
-    await hass.services.async_call("number", "set_value", {ATTR_ENTITY_ID: "number.home_rules_temperature_threshold", "value": 26.0}, blocking=True)
-    await hass.async_block_till_done()
-    assert float(hass.states.get("number.home_rules_temperature_threshold").state) == 26.0
-    assert hass.states.get("sensor.home_rules_decision").attributes["parameters"]["temperature_threshold"] == 24.0
-    await loaded_entry.runtime_data.async_run_evaluation("manual")
-    assert hass.states.get("sensor.home_rules_decision").attributes["parameters"]["temperature_threshold"] == 26.0
-
-
-async def test_parameter_override_affects_evaluation(coord_factory) -> None:
-    from custom_components.home_rules.const import CONF_GENERATION_COOL_THRESHOLD, CONF_TEMPERATURE_THRESHOLD
-    from custom_components.home_rules.rules import HomeOutput
-
-    coordinator = await coord_factory(temperature="25", generation="6000", options={CONF_GENERATION_COOL_THRESHOLD: 5800.0})
-    await coordinator.async_run_evaluation("test")
-    assert coordinator.data.adjustment is HomeOutput.COOL
-    before = coordinator.last_evaluation["parameters"]
-    assert before["generation_cool_threshold"] == 5800.0
-    assert before["temperature_threshold"] == 24.0
-    await coordinator.async_set_parameter(CONF_TEMPERATURE_THRESHOLD, 30.0)
-    await coordinator.async_run_evaluation("poll")
-    assert coordinator._last_record["reason"] == "Temperature below comfort temperature"
-    assert coordinator.last_evaluation["parameters"]["temperature_threshold"] == 30.0
-    assert before["temperature_threshold"] == 24.0
-    assert coordinator.recent_evaluations[1]["parameters"]["temperature_threshold"] == 24.0
+    await hass.services.async_call("number", "set_value", {ATTR_ENTITY_ID: "number.home_rules_comfort_temperature", "value": 26.0}, blocking=True)
+    assert float(hass.states.get("number.home_rules_comfort_temperature").state) == 26.0
+    await hass.services.async_call("button", "press", {ATTR_ENTITY_ID: "button.home_rules_evaluate_now"}, blocking=True)
+    assert hass.states.get("sensor.home_rules_decision").attributes["reason"] == "Temperature below comfort temperature"
 
 
 @pytest.mark.parametrize(
     ("entity_id", "value", "paired_id"),
     [
-        ("number.home_rules_temperature_threshold", 22, "number.home_rules_cool_setpoint"),
-        ("number.home_rules_temperature_threshold", 21, "number.home_rules_cool_setpoint"),
-        ("number.home_rules_cool_setpoint", 24, "number.home_rules_temperature_threshold"),
-        ("number.home_rules_cool_setpoint", 25, "number.home_rules_temperature_threshold"),
+        ("number.home_rules_comfort_temperature", 21.0, "number.home_rules_ideal_temperature"),
+        ("number.home_rules_ideal_temperature", 25.0, "number.home_rules_comfort_temperature"),
     ],
 )
-async def test_temperature_updates_adjust_paired_value_without_error(hass, loaded_entry, entity_id, value, paired_id) -> None:
-    await hass.services.async_call("number", "set_value", {"entity_id": entity_id, "value": value}, blocking=True)
+async def test_temperature_updates_adjust_paired_value(hass, loaded_entry, entity_id: str, value: float, paired_id: str) -> None:
+    await hass.services.async_call("number", "set_value", {ATTR_ENTITY_ID: entity_id, "value": value}, blocking=True)
     assert float(hass.states.get(entity_id).state) == value
     assert float(hass.states.get(paired_id).state) == value
 
 
-@pytest.mark.parametrize(
-    ("entity_id", "value"),
-    [("number.home_rules_temperature_threshold", 15.5), ("number.home_rules_cool_setpoint", 32.5)],
-)
-async def test_temperature_updates_reject_outside_ui_range(hass, loaded_entry, entity_id, value) -> None:
-    from homeassistant.exceptions import ServiceValidationError
-
+@pytest.mark.parametrize(("entity_id", "value"), [("number.home_rules_comfort_temperature", 15.5), ("number.home_rules_ideal_temperature", 32.5)])
+async def test_temperature_updates_reject_outside_range(hass, loaded_entry, entity_id: str, value: float) -> None:
     before = hass.states.get(entity_id).state
     with pytest.raises(ServiceValidationError):
-        await hass.services.async_call("number", "set_value", {"entity_id": entity_id, "value": value}, blocking=True)
+        await hass.services.async_call("number", "set_value", {ATTR_ENTITY_ID: entity_id, "value": value}, blocking=True)
     assert hass.states.get(entity_id).state == before
-
-
-@pytest.mark.parametrize("start", [20, 21])
-async def test_legacy_invalid_temperature_pair_can_be_corrected(coord_factory, start) -> None:
-    from custom_components.home_rules.const import CONF_TEMPERATURE_THRESHOLD
-    from custom_components.home_rules.rules import R_INVALID_TEMPERATURE_RANGE, HomeOutput
-
-    coordinator = await coord_factory(options={CONF_TEMPERATURE_THRESHOLD: start})
-    await coordinator.async_run_evaluation("startup")
-    assert coordinator.data.adjustment is HomeOutput.NO_CHANGE
-    assert coordinator._last_record["reason"] == R_INVALID_TEMPERATURE_RANGE
-    await coordinator.async_set_parameter(CONF_TEMPERATURE_THRESHOLD, 24)
-    await coordinator.async_run_evaluation("poll")
-    corrected = coordinator.data
-    assert corrected.adjustment is HomeOutput.COOL

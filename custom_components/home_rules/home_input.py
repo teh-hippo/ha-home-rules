@@ -1,10 +1,11 @@
+from collections import deque
 from collections.abc import Mapping
 from contextlib import suppress
 from datetime import datetime, timedelta
 from math import isfinite
 from typing import TYPE_CHECKING
 
-from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT, STATE_UNAVAILABLE, STATE_UNKNOWN, UnitOfPower, UnitOfTemperature
+from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT, STATE_HOME, STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN, UnitOfPower, UnitOfTemperature
 from homeassistant.core import State
 from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 from homeassistant.util import dt as dt_util
@@ -16,7 +17,25 @@ from .rules import AirconMode, HomeInput, RuleParameters
 if TYPE_CHECKING:
     from .coordinator import HomeRulesCoordinator
 
+
+class _InputIssueError(ValueError):
+    """Raised when an input error already created a specific repair issue."""
+
+
 _UNAVAILABLE = {STATE_UNKNOWN, STATE_UNAVAILABLE}
+_MAX_SMOOTHING_SECONDS = 3600.0
+
+
+def parse_occupancy_state(entity_id: str, state: State | None) -> tuple[bool | None, str | None]:
+    if state is None or str(state.state).lower() in _UNAVAILABLE:
+        return None, "missing" if state is None else str(state.state).lower()
+    if entity_id.startswith("zone."):
+        with suppress(TypeError, ValueError):
+            return float(state.state) > 0, None
+        return None, "invalid"
+    if entity_id.startswith(("binary_sensor.", "input_boolean.")):
+        return str(state.state).lower() == STATE_ON, None
+    return str(state.state).lower() == STATE_HOME, None
 
 
 class HomeInputReader:
@@ -24,6 +43,8 @@ class HomeInputReader:
 
     def __init__(self, coordinator: HomeRulesCoordinator) -> None:
         self.coordinator = coordinator
+        self._gen_samples: deque[tuple[float, float]] = deque()
+        self._gen_lead: tuple[float, float] | None = None
 
     def entity_id(self, key: str) -> str:
         return self.optional_entity_id(key) or str(self.coordinator.config_entry.data[key])
@@ -34,6 +55,42 @@ class HomeInputReader:
 
     def state(self, conf_key: str, label: str, *, allow_unavailable: bool = False) -> State:
         return self.get_state(self.entity_id(conf_key), label, allow_unavailable=allow_unavailable)
+
+    def read_occupancy(self, entity_id: str) -> tuple[bool | None, str | None]:
+        return parse_occupancy_state(entity_id, self.coordinator.hass.states.get(entity_id))
+
+    def record_generation_sample(self, watts: float, now: float) -> None:
+        if not isfinite(watts):
+            return
+        watts = max(0.0, watts)
+        if self._gen_samples and now < self._gen_samples[-1][0]:
+            return
+        if self._gen_samples and int(now // 5) == int(self._gen_samples[-1][0] // 5):
+            self._gen_samples[-1] = (now, watts)
+        else:
+            self._gen_samples.append((now, watts))
+        cutoff = now - _MAX_SMOOTHING_SECONDS
+        while len(self._gen_samples) > 1 and self._gen_samples[0][0] <= cutoff:
+            self._gen_lead = self._gen_samples.popleft()
+
+    def smoothed_generation(self, raw_generation: float, now: float) -> float:
+        window_seconds = max(0.0, float(self.coordinator.config_entry.options.get(c.CONF_SMOOTHING_WINDOW, c.DEFAULT_SMOOTHING_WINDOW))) * 60.0
+        self.record_generation_sample(raw_generation, now)
+        if window_seconds <= 0 or len(self._gen_samples) < 2:
+            return raw_generation
+        start = now - window_seconds
+        in_window = [sample for sample in self._gen_samples if sample[0] >= start]
+        before = [sample for sample in self._gen_samples if sample[0] < start]
+        lead = before[-1] if before else (self._gen_lead if self._gen_lead is not None else in_window[0])
+        points = [(start, lead[1]), *in_window]
+        if points[-1][0] < now:
+            points.append((now, raw_generation))
+        total_time = points[-1][0] - points[0][0]
+        if total_time <= 0:
+            return raw_generation
+        # Left-continuous (step) time-weighted average matching HA TimeSMAFilter semantics.
+        area = sum((points[i + 1][0] - points[i][0]) * points[i][1] for i in range(len(points) - 1))
+        return area / total_time
 
     def build(self) -> tuple[HomeInput, datetime | None]:
         coord = self.coordinator
@@ -52,16 +109,9 @@ class HomeInputReader:
 
         someone_home: bool | None = None
         if coord.only_cool_when_home:
-            occ = coord.hass.states.get(coord.occupancy_entity_id)
-            if occ is None or str(occ.state).lower() in _UNAVAILABLE:
-                coord._fallback_inputs["occupancy"] = "missing" if occ is None else str(occ.state).lower()
-            elif coord.occupancy_entity_id.startswith("zone."):
-                with suppress(TypeError, ValueError):
-                    someone_home = float(occ.state) > 0
-                if someone_home is None:
-                    coord._fallback_inputs["occupancy"] = "invalid"
-            else:
-                someone_home = str(occ.state).lower() == "home"
+            someone_home, occ_err = self.read_occupancy(coord.occupancy_entity_id)
+            if occ_err is not None:
+                coord._fallback_inputs["occupancy"] = occ_err
 
         battery_soc: float | None = None
         if self.optional_entity_id(c.CONF_BATTERY_SOC_ENTITY_ID) and (soc := self.optional_state(c.CONF_BATTERY_SOC_ENTITY_ID, "battery_state_of_charge")) is not None:
@@ -85,6 +135,7 @@ class HomeInputReader:
                 target is not None
                 and coord._automatic_setpoint is not None
                 and target != coord._automatic_setpoint
+                and not coord._is_own_context(climate.context.id)
                 and (not coord._initialized or (coord._observed_setpoint is not None and target != coord._observed_setpoint))
             ):
                 coord._adjusted_setpoint = target
@@ -121,13 +172,6 @@ class HomeInputReader:
             ),
             timer,
         )
-
-    def smoothed_generation(self, raw_generation: float) -> float:
-        window = max(1, int(self.coordinator.config_entry.options.get(c.CONF_SMOOTHING_WINDOW, c.DEFAULT_SMOOTHING_WINDOW)))
-        if window <= 1 or not self.coordinator._recent:
-            return raw_generation
-        values = [float(r.get("raw_generation", r.get("generation", 0.0))) for r in list(self.coordinator._recent)[: window - 1]] + [raw_generation]
-        return sum(values) / len(values)
 
     async def solar_forecast_recovery(self, params: RuleParameters, mode: AirconMode) -> bool | None:
         config_entry_id = str(self.coordinator.config_entry.options.get(c.CONF_SOLAR_RECOVERY_FORECAST_CONFIG_ENTRY_ID, "")).strip()
@@ -176,7 +220,7 @@ class HomeInputReader:
             if not allow_unavailable and not coord._first_refresh_done:
                 raise ConfigEntryNotReady(f"Required entity not yet available: {entity_id}")
             coord._create_issue(c.ISSUE_ENTITY_MISSING, {"entity_id": entity_id, "label": label})
-            raise ValueError(f"missing entity: {entity_id}")
+            raise _InputIssueError(f"missing entity: {entity_id}")
         raw = str(state.state).lower()
         if raw not in _UNAVAILABLE:
             return state
@@ -184,7 +228,7 @@ class HomeInputReader:
             if not coord._first_refresh_done:
                 raise ConfigEntryNotReady(f"Required entity not yet available: {entity_id}")
             coord._create_issue(c.ISSUE_ENTITY_UNAVAILABLE, {"entity_id": entity_id, "label": label})
-            raise ValueError(f"entity unavailable: {entity_id}")
+            raise _InputIssueError(f"entity unavailable: {entity_id}")
         coord._fallback_inputs[label] = raw
         return State(entity_id, self._FALLBACK_DEFAULTS[label], state.attributes) if label in self._FALLBACK_DEFAULTS else state
 
@@ -202,7 +246,7 @@ class HomeInputReader:
             return PowerConverter.convert(value, UnitOfPower(unit), UnitOfPower.WATT)
         except ValueError:
             self.coordinator._create_issue(c.ISSUE_INVALID_UNIT, {"entity_id": state.entity_id, "unit": unit or "(none)"})
-            raise ValueError(f"unsupported power unit for {state.entity_id}: {unit}") from None
+            raise _InputIssueError(f"unsupported power unit for {state.entity_id}: {unit}") from None
 
     def optional_state(self, conf_key: str, label: str) -> State | None:
         if not (entity_id := self.optional_entity_id(conf_key)):

@@ -1,6 +1,7 @@
 {
   "domain": "home_rules",
   "name": "Home Rules",
+  "after_dependencies": ["mobile_app"],
   "codeowners": ["@teh-hippo"],
   "config_flow": true,
   "documentation": "https://github.com/teh-hippo/ha-home-rules",
