@@ -1,6 +1,14 @@
 # CHANGELOG
 
 
+## v6.1.1 (2026-12-02)
+
+### Bug Fixes
+
+- Guard diagnostics when config entry is not loaded
+  ([`d33aa0d`](https://github.com/teh-hippo/ha-home-rules/commit/d33aa0d226bf65e9d6d1ebab0f3cf891035994ca))
+
+
 ## v6.1.0 (2026-12-02)
 
 ### Features
