@@ -1,6 +1,14 @@
 # CHANGELOG
 
 
+## v6.0.1 (2026-12-02)
+
+### Bug Fixes
+
+- Accept media_player room_in_use treating idle as not in use
+  ([`ddd14da`](https://github.com/teh-hippo/ha-home-rules/commit/ddd14dacf12fc785cfe2e0a7a9cfa0cc5250efaf))
+
+
 ## v6.0.0 (2026-12-02)
 
 ### Features
