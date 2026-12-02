@@ -273,13 +273,14 @@ class ShadeController:
             self.recommended_result = result
             has_targets = result.morning_position is not None or result.afternoon_position is not None
             result, transition = self._evening_transition_result(result, room_in_use, enabled)
-            self._refresh_restore_prompt(pure_result.phase)
+            self._refresh_restore_prompt(pure_result.phase, room_in_use)
             if self.manual_override_phase == result.phase.value:
                 result = ShadeResult(ShadePhase.MANUAL, "Manual curtain choice retained", None, None)
             elif room_in_use and has_targets:
                 result = ShadeResult(ShadePhase.DEFERRED, f"{result.reason}; room is in use", None, None)
             elif self.restore_prompt_transition:
-                result = ShadeResult(ShadePhase.DEFERRED, "Evening curtain restore requires attention", result.morning_position, result.afternoon_position)
+                msg = "Evening curtain restore deferred; room is in use" if room_in_use else "Evening curtain restore requires attention"
+                result = ShadeResult(ShadePhase.DEFERRED, msg, result.morning_position, result.afternoon_position)
 
         self.last_result = result
         if result.morning_position is not None or result.afternoon_position is not None:
@@ -322,7 +323,7 @@ class ShadeController:
         blocked = sorted(set(manual + owned if room_in_use else manual))
         if blocked:
             self.restore_prompt_transition, self.restore_prompt_covers = transition, blocked
-            self.restore_prompt_expires_at = now_ts + c.SHADE_RESTORE_PROMPT_MINUTES * 60
+            self.restore_prompt_expires_at = 0.0 if room_in_use else now_ts + c.SHADE_RESTORE_PROMPT_MINUTES * 60
         else:
             self._clear_restore_prompt()
         targets = [] if room_in_use else owned
@@ -341,14 +342,25 @@ class ShadeController:
         self.coordinator.cancel_utc_callback("shade-prompt")
         self._scheduled_prompt_at = None
 
-    def _refresh_restore_prompt(self, phase: ShadePhase) -> None:
+    def _refresh_restore_prompt(self, phase: ShadePhase, room_in_use: bool) -> None:
         if not self.restore_prompt_transition:
             return
-        if phase is not ShadePhase.EVENING or dt_util.utcnow().timestamp() >= self.restore_prompt_expires_at:
+        if phase is not ShadePhase.EVENING:
             self._clear_restore_prompt()
             return
         self.restore_prompt_covers = [eid for eid in self.restore_prompt_covers if self.cover_position(eid) != 100]
         if not self.restore_prompt_covers:
+            self._clear_restore_prompt()
+            return
+        if room_in_use:
+            self.restore_prompt_expires_at = 0.0
+            self.coordinator.cancel_utc_callback("shade-prompt")
+            self._scheduled_prompt_at = None
+            return
+        now_ts = dt_util.utcnow().timestamp()
+        if self.restore_prompt_expires_at <= 0:
+            self.restore_prompt_expires_at = now_ts + c.SHADE_RESTORE_PROMPT_MINUTES * 60
+        elif now_ts >= self.restore_prompt_expires_at:
             self._clear_restore_prompt()
 
     def _reconcile_persisted_writes(self) -> None:
@@ -453,10 +465,12 @@ class ShadeController:
         await self.coordinator.async_run_shade_evaluation(f"settle:{eid}")
 
     def recommendation(self) -> str | None:
+        if self.room_in_use():
+            return None
         if self.restore_prompt_transition and dt_util.utcnow().timestamp() < self.restore_prompt_expires_at:
             names = ", ".join(self.cover_name(eid) for eid in self.restore_prompt_covers)
             return f"Recommend: Open {names}" if names else None
-        if self.room_in_use() or self.last_result.phase not in (ShadePhase.MANUAL, ShadePhase.DEFERRED):
+        if self.last_result.phase not in (ShadePhase.MANUAL, ShadePhase.DEFERRED):
             return None
         result = self.recommended_result
         desired = ((self.morning_cover_entity_id, result.morning_position), (self.afternoon_cover_entity_id, result.afternoon_position))

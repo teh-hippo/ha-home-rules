@@ -132,6 +132,66 @@ async def test_media_player_room_in_use_treats_idle_and_unavailable_as_not_in_us
     assert hass.states.get("cover.verandah").attributes["current_position"] == 0
 
 
+async def test_evening_restore_prompt_waits_for_room_idle_and_resets_timer_on_reactivation(hass, init_integration, register_mobile_app, freezer) -> None:
+    from custom_components.home_rules.const import CONF_FULL_STATUS_NOTIFICATION_SERVICES
+
+    register_mobile_app("mobile_app_test")
+    notify_calls = async_mock_service(hass, "notify", "mobile_app_test")
+    cover_calls = async_mock_service(hass, "cover", "set_cover_position")
+    hass.states.async_set("sun.sun", "above_horizon", {"azimuth": 300, "elevation": 40, "rising": False})
+    hass.states.async_set("cover.verandah", "open", {"current_position": 100, "friendly_name": "Verandah"})
+    hass.states.async_set("cover.backyard", "closed", {"current_position": 0, "friendly_name": "Backyard"})
+    hass.states.async_set("media_player.sun_room", "playing")
+    entry = await init_integration(options=_shade_options(room_in_use_entity_id="media_player.sun_room") | {CONF_FULL_STATUS_NOTIFICATION_SERVICES: ["notify.mobile_app_test"]})
+    await hass.services.async_call("select", "select_option", {"entity_id": "select.home_rules_control_mode", "option": "automatic"}, blocking=True)
+    await hass.services.async_call("switch", "turn_on", {"entity_id": "switch.home_rules_automatic_sun_shading"}, blocking=True)
+    notify_calls.clear()
+    cover_calls.clear()
+
+    # Cross into evening while Sonos is playing: no open, no prompt, timer not started yet.
+    hass.states.async_set("sun.sun", "above_horizon", {"azimuth": 250, "elevation": 15, "rising": False})
+    await hass.async_block_till_done()
+    assert not cover_calls
+    assert not notify_calls
+    assert entry.runtime_data._shade.recommendation() is None
+    assert entry.runtime_data._shade.restore_prompt_expires_at == 0.0
+
+    # Even 20 minutes later while still playing, prompt stays armed (not expired).
+    freezer.tick(timedelta(minutes=20))
+    await hass.services.async_call("home_rules", "apply_shade", blocking=True)
+    assert entry.runtime_data._shade.recommendation() is None
+    assert entry.runtime_data._shade.restore_prompt_transition is not None
+
+    # Sonos becomes idle -> starts a fresh 15-minute prompt to open Backyard (never opens automatically).
+    hass.states.async_set("media_player.sun_room", "idle")
+    await hass.async_block_till_done()
+    assert not cover_calls
+    assert entry.runtime_data._shade.recommendation() == "Recommend: Open Backyard"
+    assert any("Recommend: Open Backyard" in call.data.get("message", "") for call in notify_calls)
+    first_expiry = entry.runtime_data._shade.restore_prompt_expires_at
+
+    # 10 minutes into the prompt, Sonos starts playing again -> prompt suppressed and timer resets.
+    freezer.tick(timedelta(minutes=10))
+    hass.states.async_set("media_player.sun_room", "playing")
+    await hass.async_block_till_done()
+    assert entry.runtime_data._shade.recommendation() is None
+    assert entry.runtime_data._shade.restore_prompt_expires_at == 0.0
+
+    # 10 minutes later Sonos goes idle again -> gets a brand-new 15-minute timer past first_expiry.
+    freezer.tick(timedelta(minutes=10))
+    hass.states.async_set("media_player.sun_room", "idle")
+    await hass.async_block_till_done()
+    assert entry.runtime_data._shade.recommendation() == "Recommend: Open Backyard"
+    assert entry.runtime_data._shade.restore_prompt_expires_at > first_expiry + 600
+
+    # After 15 continuous idle minutes, prompt expires cleanly.
+    freezer.tick(timedelta(minutes=15))
+    async_fire_time_changed_exact(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+    assert entry.runtime_data._shade.recommendation() is None
+    assert entry.runtime_data._shade.restore_prompt_transition is None
+
+
 async def test_restart_with_room_in_use_does_not_latch_false_manual_override(hass, init_integration, virtual_covers) -> None:
     await virtual_covers("Verandah", "Backyard")
     _set_shade_states(hass, azimuth=300, rising=False, room_in_use="on")
