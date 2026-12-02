@@ -37,7 +37,6 @@ _SHADE_ENTITY_SELECTORS = {
 }
 _NUMBER_FIELDS = ((c.CONF_AIRCON_TIMER_DURATION, c.DEFAULT_AIRCON_TIMER_DURATION, _number_selector(1, 180, 1, "min")), (c.CONF_EVAL_INTERVAL, c.DEFAULT_EVAL_INTERVAL, _number_selector(60, 3600, 60, "s")), (c.CONF_SMOOTHING_WINDOW, c.DEFAULT_SMOOTHING_WINDOW, _number_selector(1, 10, 1)), (c.CONF_GENERATION_COOL_THRESHOLD, c.DEFAULT_GENERATION_COOL_THRESHOLD, _number_selector(0, 20000, 100, "W")), (c.CONF_GENERATION_DRY_THRESHOLD, c.DEFAULT_GENERATION_DRY_THRESHOLD, _number_selector(0, 20000, 100, "W")), (c.CONF_GRID_USAGE_DELAY, c.DEFAULT_GRID_USAGE_DELAY, _number_selector(0, 5, 1)), (c.CONF_REACTIVATE_DELAY_MINUTES, c.DEFAULT_REACTIVATE_DELAY_MINUTES, _number_selector(c.DEFAULT_REACTIVATE_DELAY_MINUTES, 300, 0.1, "min")), (c.CONF_SOLAR_RUN_ON_MINUTES, c.DEFAULT_SOLAR_RUN_ON_MINUTES, _number_selector(0, 240, 1, "min")))
 _OPTIONS_ENTITY_FIELDS: tuple[str, ...] = (c.CONF_CLIMATE_ENTITY_ID, c.CONF_GENERATION_ENTITY_ID, c.CONF_GRID_ENTITY_ID, c.CONF_TEMPERATURE_ENTITY_ID, c.CONF_HUMIDITY_ENTITY_ID)
-_OPTIONAL_OPTIONS_KEYS = (*c.OPTIONAL_ENTITY_KEYS, c.CONF_SOLAR_RECOVERY_FORECAST_CONFIG_ENTRY_ID)
 
 
 def _initial_options() -> dict[str, int | float | str]: return {key: default for key, default, _selector in _NUMBER_FIELDS}
@@ -122,8 +121,7 @@ class HomeRulesOptionsFlow(OptionsFlow):
             [*_OPTIONS_ENTITY_FIELDS, *(k for k in c.OPTIONAL_ENTITY_KEYS if submitted.get(k)), *shade_keys],
         ) if submitted else {}
         if submitted and not errors:
-            preserved = {k: v for k, v in self.config_entry.options.items() if k not in _OPTIONAL_OPTIONS_KEYS and k not in c.SHADE_ENTITY_KEYS and k != c.CONF_MANUAL_COOLING_BEHAVIOUR}
-            return self.async_create_entry(data={**preserved, **submitted})
+            return self.async_create_entry(data=submitted)
         cur = self.config_entry.options
         notify_services = {f"notify.{name}" for name in self.hass.services.async_services_for_domain("notify")}
         if current_notify := str(cur.get(c.CONF_NOTIFICATION_SERVICE, "")).strip(): notify_services.add(current_notify)

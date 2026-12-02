@@ -250,33 +250,6 @@ async def test_manual_runtime_deadline_survives_reload(hass, coord_factory, free
         await restored.async_shutdown()
 
 
-async def test_active_timer_migrates_to_evaluation_grid_without_shortening(hass, coord_factory) -> None:
-    from datetime import timedelta
-
-    from homeassistant.util import dt as dt_util
-
-    from custom_components.home_rules.const import CONF_AIRCON_TIMER_DURATION
-    from custom_components.home_rules.coordinator import HomeRulesCoordinator
-    from custom_components.home_rules.rules import HomeOutput
-
-    coordinator = await coord_factory(climate="cool", options={CONF_AIRCON_TIMER_DURATION: 60})
-    coordinator._session.last = HomeOutput.TIMER
-    poll_at = dt_util.utcnow() - timedelta(minutes=10)
-    coordinator._recent.append({"trigger": "poll", "time": poll_at.isoformat(), "raw_generation": 0, "generation": 0})
-    legacy_deadline = dt_util.utcnow() + timedelta(minutes=41, seconds=30)
-    coordinator._aircon_timer_finishes_at = legacy_deadline
-    await coordinator._save_state()
-    await coordinator.async_shutdown()
-
-    restored = HomeRulesCoordinator(hass, coordinator.config_entry)
-    try:
-        await restored.async_initialize()
-        assert restored._aircon_timer_finishes_at == poll_at + timedelta(minutes=54)
-        assert restored._aircon_timer_finishes_at > legacy_deadline
-    finally:
-        await restored.async_shutdown()
-
-
 async def test_observed_off_state_discards_stale_run_start(hass, coord_factory, freezer) -> None:
     from datetime import timedelta
 

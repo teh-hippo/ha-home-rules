@@ -44,7 +44,6 @@ CONF_EVAL_INTERVAL, CONF_AIRCON_TIMER_DURATION = "eval_interval", "aircon_timer_
 CONF_NOTIFICATION_SERVICE, CONF_SMOOTHING_WINDOW = "notification_service", "smoothing_window"
 CONF_COMFORT_NOTIFICATION_SERVICE = "comfort_notification_service"
 CONF_FULL_STATUS_NOTIFICATION_SERVICES = "full_status_notification_services"
-CONF_MANUAL_COOLING_BEHAVIOUR = "manual_cooling_behaviour"
 CONF_STOP_AT_COMFORT_TEMPERATURE = "stop_at_comfort_temperature"
 CONF_AUTOMATIC_TARGET_NOTIFICATIONS = "automatic_target_notifications"
 EVENT_MOBILE_APP_ACTION = "mobile_app_notification_action"

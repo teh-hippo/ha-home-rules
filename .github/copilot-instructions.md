@@ -38,13 +38,14 @@
 
 ## Key conventions specific to this codebase
 
+- **No migrations (direct cut-over):** This integration is exclusively for personal use and always assumes direct cut-over.  Do not add or keep config entry, entity registry, or storage migrations, legacy fallbacks, or retired-key cleanup shims.
 - Prefer root-cause refactors over band-aid fixes. Do not patch a single function in isolation when the behavior spans config flow, coordinator, rules, entities, diagnostics, translations, and tests.
-- Review changes holistically across lifecycle paths (startup refresh, poll evaluations, manual evaluate button, timer expiry callbacks, options reload, and persisted state migration) before finalizing.
+- Review changes holistically across lifecycle paths (startup refresh, poll evaluations, manual evaluate button, timer expiry callbacks, and options reload) before finalizing.
 - Core runtime files intentionally use a compact one-line style (`# fmt: off` + `ruff: noqa: E501,E701,E702` in `config_flow.py`, `coordinator.py`, `entities.py`, `home_input.py`, `notification_controller.py`, and `shade_controller.py`). Preserve this style when editing those files.
 - Keep entity display metadata translation-driven:
   - Use `translation_key` in entity descriptions.
   - Do not hardcode names/icons in descriptions; icons come from `icons.json`, strings from `strings.json`/`translations/en.json`.
-- Keep generation thresholds (`generation_cool_threshold`, `generation_dry_threshold`) as **options-only** values; number entities currently expose only temperature/humidity-related thresholds.
+- Keep generation thresholds (`generation_cool_threshold`, `generation_dry_threshold`) as **options-only** values; number entities expose temperature thresholds and afternoon shade overlap.
 - Manifest classification is enforced by tests: `integration_type` must stay `"service"` and `iot_class` must stay `"calculated"` (`tests/test_manifest.py`).
 - Startup and runtime error handling has test-backed expectations:
   - Missing/unavailable required entities during first refresh should trigger setup retry behavior (not noisy runtime issues).

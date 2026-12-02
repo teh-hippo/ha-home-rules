@@ -83,6 +83,7 @@ async def coord_factory(hass):
     """
     from pytest_homeassistant.common import MockConfigEntry
 
+    from custom_components.home_rules.config_flow import HomeRulesConfigFlow
     from custom_components.home_rules.const import (
         CONF_CLIMATE_ENTITY_ID,
         CONF_GENERATION_ENTITY_ID,
@@ -121,7 +122,7 @@ async def coord_factory(hass):
             CONF_HUMIDITY_ENTITY_ID: "sensor.humidity",
         }
         data.update(extra_data or {})
-        entry = MockConfigEntry(domain=DOMAIN, data=data, options=options or {})
+        entry = MockConfigEntry(domain=DOMAIN, version=HomeRulesConfigFlow.VERSION, data=data, options=options or {})
         entry.add_to_hass(hass)
         coordinator = HomeRulesCoordinator(hass, entry)
         await coordinator.async_initialize()
@@ -139,6 +140,7 @@ def mock_entry(hass):
     """Create a MockConfigEntry with default Home Rules input entities."""
     from pytest_homeassistant.common import MockConfigEntry
 
+    from custom_components.home_rules.config_flow import HomeRulesConfigFlow
     from custom_components.home_rules.const import (
         CONF_CLIMATE_ENTITY_ID,
         CONF_GENERATION_ENTITY_ID,
@@ -156,6 +158,7 @@ def mock_entry(hass):
 
     entry = MockConfigEntry(
         domain=DOMAIN,
+        version=HomeRulesConfigFlow.VERSION,
         data={
             CONF_CLIMATE_ENTITY_ID: "climate.test",
             CONF_GENERATION_ENTITY_ID: "sensor.generation",

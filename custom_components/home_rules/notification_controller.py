@@ -43,7 +43,7 @@ class NotificationController:
         self.startup_notification_cleanup_pending = False
         self.timer_tag_last_clear_at: datetime | None = None
 
-    def restore(self, stored: Mapping[str, Any], legacy_service: str) -> None:
+    def restore(self, stored: Mapping[str, Any]) -> None:
         self.comfort_prompt_sent = bool(stored.get("comfort_prompt_sent", False))
         self.comfort_prompt_service = stored.get("comfort_prompt_service")
         self.live_activity_active = bool(stored.get("live_activity_active", False))
@@ -57,7 +57,7 @@ class NotificationController:
         self.full_status_active = bool(stored.get("full_status_active", False))
         self.full_status_title = stored.get("full_status_title")
         self.full_status_completed_at = self._parse_datetime(stored.get("full_status_completed_at"))
-        self.target_notified = bool(stored.get("target_notified", stored.get("timer_target_notified", False)))
+        self.target_notified = bool(stored.get("target_notified", False))
         self.manual_target_armed = bool(stored.get("manual_target_armed", False))
         self.comfort_action_pending = bool(stored.get("comfort_action_pending", False))
         self.pending_action_notification = stored.get("pending_action_notification")
@@ -68,8 +68,6 @@ class NotificationController:
             or stored.get("full_status_title")
         )
         self.timer_tag_last_clear_at = self._parse_datetime(stored.get("timer_tag_last_clear_at"))
-        if self.comfort_prompt_sent and self.comfort_prompt_service is None: self.comfort_prompt_service = legacy_service
-        if self.live_activity_active and self.live_activity_service is None: self.live_activity_service = legacy_service
 
     @staticmethod
     def _parse_datetime(value: object) -> datetime | None:

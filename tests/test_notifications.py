@@ -942,6 +942,7 @@ async def test_live_activity_migrates_to_new_comfort_service(hass, coord_factory
     coordinator._aircon_timer_finishes_at = dt_util.utcnow() + timedelta(minutes=60)
     coordinator._notifications.live_activity_active = True
     coordinator._notifications.live_activity_mode = "cool"
+    coordinator._notifications.live_activity_service = "notify.mobile_app_debug"
     await coordinator._save_state()
     await coordinator.async_shutdown()
 

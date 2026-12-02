@@ -208,13 +208,15 @@ async def test_options_flow_validates_entities(hass, mock_entry) -> None:
     assert result["errors"] == {"base": "entity_not_found"}
 
 
-async def test_target_behaviour_is_no_longer_an_options_selector(hass, mock_entry) -> None:
-    from custom_components.home_rules.const import CONF_MANUAL_COOLING_BEHAVIOUR
-
-    hass.config_entries.async_update_entry(mock_entry, options={CONF_MANUAL_COOLING_BEHAVIOUR: "ask"})
+async def test_options_flow_drops_stale_option_keys(hass, mock_entry) -> None:
+    hass.config_entries.async_update_entry(
+        mock_entry,
+        options={"temperature_threshold": 24.0, "temperature_cool": 23.0, "humidity_threshold": 65.0},
+    )
     result = await hass.config_entries.options.async_init(mock_entry.entry_id)
-    assert CONF_MANUAL_COOLING_BEHAVIOUR not in {str(key) for key in result["data_schema"].schema}
     result = await hass.config_entries.options.async_configure(result["flow_id"], _valid_options_input())
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert CONF_MANUAL_COOLING_BEHAVIOUR not in result["data"]
+    assert "temperature_threshold" not in result["data"]
+    assert "temperature_cool" not in result["data"]
+    assert "humidity_threshold" not in result["data"]

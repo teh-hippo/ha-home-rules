@@ -71,7 +71,6 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         self._parameters: dict[str, float] = {}; self._auto_mode = self._initialized = self._first_refresh_done = False; self._recent, self._last_changed, self._last_record, self._fallback_inputs = deque(maxlen=c.MAX_RECENT_EVALUATIONS), None, {}, {}; self._aircon_timer_finishes_at: datetime | None = None
         self._aircon_run_started_at: datetime | None = None
         self._notifications = NotificationController(self)
-        self._aircon_timer_aligned = False
         self.automatic_sun_shading = False
         self._shade = ShadeController(self)
         self._climate_unsub: CALLBACK_TYPE | None = None; self._climate_write_in_progress = False
@@ -120,32 +119,24 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
     async def async_initialize(self) -> None:
         stored = await self._store.async_load() or {}
         controls, session = stored.get("controls", {}), stored.get("session", {})
-        mode = str(controls.get("mode", c.ControlMode.MONITOR))
-        with suppress(ValueError): self.control_mode = c.ControlMode.AUTOMATIC if mode in {"solar_cooling", "boost_cooling"} else c.ControlMode(mode)
-        with suppress(ValueError): self.power_policy = c.PowerPolicy(controls.get(c.CONF_POWER_POLICY, c.PowerPolicy.ALLOW_BATTERY_GRID if mode == "boost_cooling" else c.PowerPolicy.SOLAR_ONLY))
+        with suppress(ValueError): self.control_mode = c.ControlMode(controls.get("mode", c.ControlMode.MONITOR))
+        with suppress(ValueError): self.power_policy = c.PowerPolicy(controls.get(c.CONF_POWER_POLICY, c.PowerPolicy.SOLAR_ONLY))
         self.cooling_enabled, self.dry_mode_enabled = bool(controls.get("cooling_enabled", True)), bool(controls.get(c.CONF_DRY_MODE_ENABLED, True))
         self.only_cool_when_home = bool(controls.get(c.CONF_ONLY_COOL_WHEN_HOME, False))
-        self.stop_at_comfort_temperature = bool(controls.get(c.CONF_STOP_AT_COMFORT_TEMPERATURE, self.config_entry.options.get(c.CONF_MANUAL_COOLING_BEHAVIOUR) == "stop"))
+        self.stop_at_comfort_temperature = bool(controls.get(c.CONF_STOP_AT_COMFORT_TEMPERATURE, False))
         self.automatic_target_notifications = bool(controls.get(c.CONF_AUTOMATIC_TARGET_NOTIFICATIONS, True))
         self.automatic_sun_shading = bool(controls.get(c.CONF_SHADE_ENABLED, False))
         self._shade.restore(stored.get("shade", {}))
         last = session.get("last")
-        legacy_delay = float(session.get("reactivate_delay", 0)) * float(self.config_entry.options.get(c.CONF_EVAL_INTERVAL, c.DEFAULT_EVAL_INTERVAL))
         pending_action: HomeOutput | None = None
         with suppress(TypeError, ValueError): pending_action = HomeOutput(session["pending_action"]) if session.get("pending_action") else None
-        self._session = CachedState(reactivate_at=float(session.get("reactivate_at", dt_util.utcnow().timestamp() + legacy_delay if legacy_delay else 0)), tolerated=int(session.get("tolerated", 0)), last=HomeOutput(last) if last else None, failed_to_change=int(session.get("failed_to_change", 0)), solar_run_eligible=bool(session.get("solar_run_eligible", False)), solar_lost_at=session.get("solar_lost_at"), solar_recovered_at=session.get("solar_recovered_at"), manual_seen_home=bool(session.get("manual_seen_home", False)), pending_action=pending_action, pending_at=float(session.get("pending_at", 0)), pending_reason=session.get("pending_reason"))
+        self._session = CachedState(reactivate_at=float(session.get("reactivate_at", 0)), tolerated=int(session.get("tolerated", 0)), last=HomeOutput(last) if last else None, failed_to_change=int(session.get("failed_to_change", 0)), solar_run_eligible=bool(session.get("solar_run_eligible", False)), solar_lost_at=session.get("solar_lost_at"), solar_recovered_at=session.get("solar_recovered_at"), manual_seen_home=bool(session.get("manual_seen_home", False)), pending_action=pending_action, pending_at=float(session.get("pending_at", 0)), pending_reason=session.get("pending_reason"))
         self._auto_mode, self._last_changed = bool(stored.get("auto_mode", False)), stored.get("last_changed")
         self._recent = deque(stored.get("recent_evaluations", []), maxlen=c.MAX_RECENT_EVALUATIONS)
         self._aircon_timer_finishes_at = dt_util.parse_datetime(str(v)) if (v := stored.get("aircon_timer_finishes_at")) else None
-        self._aircon_timer_aligned = bool(stored.get("aircon_timer_aligned", False))
-        if not self._aircon_timer_aligned and self._aircon_timer_finishes_at is not None and self._aircon_timer_finishes_at > dt_util.utcnow():
-            self._aircon_timer_finishes_at = self._evaluation_aligned_deadline(self._aircon_timer_finishes_at)
-            self._aircon_timer_aligned = True
         self._aircon_run_started_at = dt_util.parse_datetime(str(v)) if (v := stored.get("aircon_run_started_at")) else None
-        legacy_notify = str(self.config_entry.options.get(c.CONF_NOTIFICATION_SERVICE, "")).strip()
-        self._notifications.restore(stored, legacy_notify)
-        last_target = self._recent[0].get("target_temperature") if self._recent and self._auto_mode else None
-        self._automatic_setpoint = self._valid_setpoint(stored.get("automatic_setpoint", last_target))
+        self._notifications.restore(stored)
+        self._automatic_setpoint = self._valid_setpoint(stored.get("automatic_setpoint"))
         self._adjusted_setpoint = self._valid_setpoint(stored.get("adjusted_setpoint"))
         self._parameters = {}
         for k, v in stored.get("parameters", {}).items():
@@ -223,7 +214,6 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             self._aircon_timer_finishes_at = self._evaluation_aligned_deadline(
                 new.last_changed + self._aircon_timer_duration()
             )
-            self._aircon_timer_aligned = True
             self._auto_mode = False
             self._notifications.comfort_action_pending = False
         elif self._notifications.comfort_action_pending and state_changed and old is not None and new.state not in (AirconMode.OFF, STATE_UNKNOWN, STATE_UNAVAILABLE):
@@ -231,7 +221,6 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             self._aircon_timer_finishes_at = self._evaluation_aligned_deadline(
                 new.last_changed + self._aircon_timer_duration()
             )
-            self._aircon_timer_aligned = True
             self._auto_mode = False
             self._session.last = HomeOutput.TIMER
             self._notifications.comfort_action_pending = False
@@ -239,7 +228,6 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             started_at = self._aircon_run_started_at or old.last_changed
             self._aircon_run_started_at = started_at
             self._aircon_timer_finishes_at = self._evaluation_aligned_deadline(started_at + self._aircon_timer_duration())
-            self._aircon_timer_aligned = True
             self._auto_mode = False; self._reset_target_tracking()
         elif self._auto_mode and new.state in (AirconMode.COOL, AirconMode.DRY):
             target = self._valid_setpoint(new.attributes.get("temperature"))
@@ -298,7 +286,6 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             timer = self._active_aircon_timer()
             if timer is None or self._session.last is not HomeOutput.TIMER: return
             self._aircon_timer_finishes_at = self._evaluation_aligned_deadline(timer + timedelta(minutes=c.TIMER_EXTENSION_MINUTES))
-            self._aircon_timer_aligned = True
             self._notifications.live_activity_completed_at = None
             self._notifications.aircon_timer_completion_pending = False
             home, _ = self._inputs.build()
@@ -508,15 +495,14 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             self._aircon_timer_finishes_at = self._evaluation_aligned_deadline(
                 self._aircon_run_started_at + self._aircon_timer_duration()
             )
-            self._aircon_timer_aligned = True
 
     def _clear_aircon_timer(self) -> None:
-        self._aircon_timer_finishes_at = None; self._aircon_timer_aligned = False; self._session.manual_seen_home = False
+        self._aircon_timer_finishes_at = None; self._session.manual_seen_home = False
 
     async def _save_state(self) -> None:
         session = asdict(self._session); session["last"] = self._session.last.value if self._session.last else None
         history_size = max(1, int(self.config_entry.options.get(c.CONF_SMOOTHING_WINDOW, c.DEFAULT_SMOOTHING_WINDOW)))
-        await self._store.async_save({"controls": {"mode": self.control_mode.value, c.CONF_POWER_POLICY: self.power_policy.value, "cooling_enabled": self.cooling_enabled, c.CONF_DRY_MODE_ENABLED: self.dry_mode_enabled, c.CONF_ONLY_COOL_WHEN_HOME: self.only_cool_when_home, c.CONF_STOP_AT_COMFORT_TEMPERATURE: self.stop_at_comfort_temperature, c.CONF_AUTOMATIC_TARGET_NOTIFICATIONS: self.automatic_target_notifications, c.CONF_SHADE_ENABLED: self.automatic_sun_shading}, "session": session, "auto_mode": self._auto_mode, "last_changed": self._last_changed, "recent_evaluations": list(self._recent)[:history_size], "aircon_run_started_at": self._aircon_run_started_at and self._aircon_run_started_at.isoformat(), "aircon_timer_finishes_at": self._aircon_timer_finishes_at and self._aircon_timer_finishes_at.isoformat(), "aircon_timer_aligned": self._aircon_timer_aligned, "automatic_setpoint": self._automatic_setpoint, "adjusted_setpoint": self._adjusted_setpoint, "parameters": dict(self._parameters), "shade": self._shade.stored_state(), **self._notifications.stored_state()})
+        await self._store.async_save({"controls": {"mode": self.control_mode.value, c.CONF_POWER_POLICY: self.power_policy.value, "cooling_enabled": self.cooling_enabled, c.CONF_DRY_MODE_ENABLED: self.dry_mode_enabled, c.CONF_ONLY_COOL_WHEN_HOME: self.only_cool_when_home, c.CONF_STOP_AT_COMFORT_TEMPERATURE: self.stop_at_comfort_temperature, c.CONF_AUTOMATIC_TARGET_NOTIFICATIONS: self.automatic_target_notifications, c.CONF_SHADE_ENABLED: self.automatic_sun_shading}, "session": session, "auto_mode": self._auto_mode, "last_changed": self._last_changed, "recent_evaluations": list(self._recent)[:history_size], "aircon_run_started_at": self._aircon_run_started_at and self._aircon_run_started_at.isoformat(), "aircon_timer_finishes_at": self._aircon_timer_finishes_at and self._aircon_timer_finishes_at.isoformat(), "automatic_setpoint": self._automatic_setpoint, "adjusted_setpoint": self._adjusted_setpoint, "parameters": dict(self._parameters), "shade": self._shade.stored_state(), **self._notifications.stored_state()})
 
     def _create_issue(self, issue: str, placeholders: dict[str, str]) -> None:
         ir.async_create_issue(self.hass, c.DOMAIN, f"{self.config_entry.entry_id}_{issue}", is_fixable=False, is_persistent=False, severity=ir.IssueSeverity.ERROR, translation_key=issue, translation_placeholders=placeholders)

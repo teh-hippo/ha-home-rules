@@ -1,8 +1,6 @@
-"""Control persistence and legacy-mode tests."""
+"""Control persistence tests."""
 
 from __future__ import annotations
-
-import pytest
 
 
 async def test_power_and_target_controls_persist_across_reload(hass, loaded_entry) -> None:
@@ -24,26 +22,6 @@ async def test_power_and_target_controls_persist_across_reload(hass, loaded_entr
     assert hass.states.get("select.home_rules_power_policy").state == "allow_battery_grid"
     assert hass.states.get("switch.home_rules_stop_at_comfort_temperature").state == "on"
     assert hass.states.get("switch.home_rules_automatic_target_notifications").state == "off"
-
-
-@pytest.mark.parametrize(
-    ("legacy_mode", "policy"), [("solar_cooling", "solar_only"), ("boost_cooling", "allow_battery_grid")]
-)
-async def test_legacy_modes_migrate(coord_factory, legacy_mode, policy) -> None:
-    from custom_components.home_rules.const import ControlMode
-
-    coordinator = await coord_factory(temperature="19")
-    await coordinator._store.async_save({"controls": {"mode": legacy_mode}, "parameters": {"temperature_cool": 21}})
-    await coordinator.async_shutdown()
-    await coordinator.async_initialize()
-    await coordinator.async_run_evaluation("restart")
-
-    assert coordinator.control_mode is ControlMode.AUTOMATIC
-    assert coordinator.power_policy.value == policy
-    assert coordinator.parameters.temperature_cool == 21
-    stored = await coordinator._store.async_load()
-    assert stored["controls"]["mode"] == "automatic"
-    assert stored["controls"]["power_policy"] == policy
 
 
 async def test_shade_controls_persist_across_restart(coord_factory) -> None:
@@ -130,22 +108,3 @@ async def test_pending_evening_restore_runs_once_after_restart(hass, coord_facto
     assert [call.data for call in calls] == [
         {"entity_id": "cover.backyard", "position": 100},
     ]
-
-
-@pytest.mark.parametrize(("behaviour", "stop"), [("timer", False), ("ask", False), ("stop", True)])
-async def test_legacy_target_behaviour_migrates_to_independent_controls(coord_factory, behaviour, stop) -> None:
-    from custom_components.home_rules.const import (
-        CONF_AUTOMATIC_TARGET_NOTIFICATIONS,
-        CONF_MANUAL_COOLING_BEHAVIOUR,
-        CONF_STOP_AT_COMFORT_TEMPERATURE,
-    )
-
-    coordinator = await coord_factory(options={CONF_MANUAL_COOLING_BEHAVIOUR: behaviour})
-    assert coordinator.stop_at_comfort_temperature is stop
-    assert coordinator.automatic_target_notifications
-    await coordinator.async_set_control(CONF_STOP_AT_COMFORT_TEMPERATURE, not stop)
-    await coordinator.async_set_control(CONF_AUTOMATIC_TARGET_NOTIFICATIONS, False)
-    await coordinator.async_shutdown()
-    await coordinator.async_initialize()
-    assert coordinator.stop_at_comfort_temperature is not stop
-    assert not coordinator.automatic_target_notifications
