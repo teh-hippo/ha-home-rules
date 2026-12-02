@@ -1,6 +1,20 @@
 # CHANGELOG
 
 
+## v6.0.0 (2026-12-02)
+
+### Features
+
+- Adopt Home Assistant 2026.11 native primitives and test framework
+  ([`058aad1`](https://github.com/teh-hippo/ha-home-rules/commit/058aad17b1cdc53eef74d22fe26b3c47c928b11c))
+
+### Breaking Changes
+
+- Removes forced entity IDs, sensor.home_rules_last_evaluated, and home_rules_evaluation events;
+  converts mode, adjustment, and shade_phase to ENUM slugs and timer_finishes_at to TIMESTAMP;
+  changes room_in_use_entity_id to binary_sensor/input_boolean and smoothing_window to minutes.
+
+
 ## v5.0.0 (2026-12-02)
 
 ### Features
