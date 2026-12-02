@@ -31,3 +31,20 @@ async def test_http_diagnostics_endpoint_redacts_and_matches_snapshot(hass, hass
     assert "start-sample-id" not in rendered
     assert "recipient_1" in diagnostics["notifications"]["recipients"]
     assert diagnostics == snapshot
+
+
+async def test_http_diagnostics_endpoint_when_entry_not_loaded(hass, hass_client, mock_entry) -> None:
+    from homeassistant.config_entries import ConfigEntryState
+
+    from custom_components.home_rules.const import CONF_CLIMATE_ENTITY_ID, CONF_FULL_STATUS_NOTIFICATION_SERVICES
+
+    service = "notify.mobile_app_secret_phone"
+    hass.config_entries.async_update_entry(mock_entry, options={CONF_FULL_STATUS_NOTIFICATION_SERVICES: [service]})
+    hass.states.async_remove("climate.test")
+    assert not await hass.config_entries.async_setup(mock_entry.entry_id)
+    assert mock_entry.state is ConfigEntryState.SETUP_RETRY
+
+    diagnostics = await get_diagnostics_for_config_entry(hass, hass_client, mock_entry)
+    assert diagnostics["state"] == ConfigEntryState.SETUP_RETRY.value
+    assert diagnostics["config"][CONF_CLIMATE_ENTITY_ID] == "**REDACTED**"
+    assert service not in str(diagnostics)

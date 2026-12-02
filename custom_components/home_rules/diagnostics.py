@@ -21,10 +21,14 @@ _REDACT_KEYS = {
 
 
 async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any]:
-    coordinator = entry.runtime_data
-    return {
+    base: dict[str, Any] = {
         "config": async_redact_data(dict(entry.data), _REDACT_KEYS),
         "options": async_redact_data(dict(entry.options), _REDACT_KEYS),
+    }
+    if (coordinator := getattr(entry, "runtime_data", None)) is None:
+        return {**base, "state": entry.state.value}
+    return {
+        **base,
         "controls": {
             "mode": coordinator.control_mode.value,
             "enabled": coordinator.control_mode is not c.ControlMode.DISABLED,
