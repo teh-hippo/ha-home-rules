@@ -39,6 +39,7 @@ _HOME_RECORD_FIELDS = (
     "battery_discharge",
     "battery_charging",
     "battery_soc",
+    "prioritise_battery",
     "someone_home",
     "solar_forecast_recovery",
     "grid_available",
@@ -58,6 +59,7 @@ _BOOL_CONTROLS = (
     ("cooling_enabled", "cooling_enabled", True),
     ("dry_mode_enabled", c.CONF_DRY_MODE_ENABLED, True),
     ("only_cool_when_home", c.CONF_ONLY_COOL_WHEN_HOME, False),
+    ("prioritise_battery", c.CONF_PRIORITISE_BATTERY, False),
     ("stop_at_comfort_temperature", c.CONF_STOP_AT_COMFORT_TEMPERATURE, False),
     ("automatic_sun_shading", c.CONF_SHADE_ENABLED, False),
 )
@@ -97,7 +99,8 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         self._lock, self._session = asyncio.Lock(), CachedState()
         self.control_mode, self.power_policy = c.ControlMode.MONITOR, c.PowerPolicy.SOLAR_ONLY
         self.cooling_enabled, self.dry_mode_enabled = True, True
-        self.only_cool_when_home = self.stop_at_comfort_temperature = self.automatic_sun_shading = False
+        self.only_cool_when_home = self.prioritise_battery = self.stop_at_comfort_temperature = self.automatic_sun_shading = False
+        self._battery_full_date: str | None = None
         self._inputs = HomeInputReader(self)
         self._notifications = NotificationController(self)
         self._shade = ShadeController(self)
@@ -259,11 +262,28 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         self._session.tolerated = 0
         self._schedule_save()
 
+    def _battery_priority_pending(self) -> bool:
+        return self.prioritise_battery and self._battery_full_date != dt_util.now().date().isoformat()
+
+    def _note_battery_soc(self, soc: float | None) -> bool:
+        if not self.prioritise_battery or soc is None or soc != 100:
+            return False
+        today = dt_util.now().date().isoformat()
+        if self._battery_full_date == today:
+            return False
+        self._battery_full_date = today
+        self._schedule_save()
+        return True
+
     async def async_set_control(self, key: str, value: bool) -> None:
         setattr(self, key, value)
+        if key == c.CONF_PRIORITISE_BATTERY:
+            self._battery_full_date = None
         self._schedule_save()
         if key == c.CONF_SHADE_ENABLED:
             await self.async_run_shade_evaluation("switch")
+        elif key == c.CONF_PRIORITISE_BATTERY and self._initialized:
+            await self._run_scheduled_evaluation("switch")
 
     async def _async_setup(self) -> None:
         self.config_entry.async_on_unload(self._unsubscribe)
@@ -297,6 +317,8 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         for attr, key in _DT_STATE_FIELDS:
             setattr(self, attr, _parse_dt(stored.get(key)))
         self._auto_mode, self._last_changed = bool(stored.get("auto_mode", False)), stored.get("last_changed")
+        raw_full_date = stored.get("battery_full_date")
+        self._battery_full_date = raw_full_date if isinstance(raw_full_date, str) and raw_full_date else None
         self._recent = deque(stored.get("recent_evaluations", []), maxlen=c.MAX_RECENT_EVALUATIONS)
         self._observed_aircon_running = bool(stored.get("observed_aircon_running", self._aircon_run_started_at is not None))
         self._stop_intent = dict(stored["stop_intent"]) if isinstance(stored.get("stop_intent"), dict) else None
@@ -321,6 +343,8 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             async_track_state_change_event(self.hass, [self._inputs.entity_id(c.CONF_GENERATION_ENTITY_ID)], self._async_handle_generation_change),
             async_track_state_change_event(self.hass, [self.occupancy_entity_id], self._async_handle_occupancy_change),
         ]
+        if soc_eid := self._inputs.optional_entity_id(c.CONF_BATTERY_SOC_ENTITY_ID):
+            self._unsubs.append(async_track_state_change_event(self.hass, [soc_eid], self._async_handle_battery_soc_change))
         self._shade.subscribe()
         self._sync_deadlines()
 
@@ -396,6 +420,16 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             return
         with suppress(ValueError):
             self._inputs.record_generation_sample(self._inputs.normalized_power(new, "generation"), dt_util.utcnow().timestamp())
+
+    @callback
+    def _async_handle_battery_soc_change(self, event: Event[EventStateChangedData]) -> None:
+        new = event.data["new_state"]
+        if not self.prioritise_battery or new is None or str(new.state).lower() in _UNAVAILABLE:
+            return
+        with suppress(ValueError):
+            soc = self._inputs.state_to_float(new, "battery state of charge")
+            if isfinite(soc) and self._note_battery_soc(soc) and self._initialized:
+                self._spawn_task(self._run_scheduled_evaluation("battery_full"), "home_rules battery_full")
 
     @callback
     def _async_handle_climate_change(self, event: Event[EventStateChangedData]) -> None:
@@ -674,6 +708,7 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
                     "target_temperature": target_temperature,
                     "adjusted_setpoint": self._adjusted_setpoint,
                     "stop_at_comfort_temperature": params.stop_at_comfort_temperature,
+                    "battery_full_date": self._battery_full_date,
                     "raw_generation": home.generation,
                     "smoothed_generation": round(smoothed_gen, 1),
                     "fallback_inputs": dict(self._fallback_inputs),
@@ -809,6 +844,7 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             "controls": controls,
             "session": session,
             "auto_mode": self._auto_mode,
+            "battery_full_date": self._battery_full_date,
             "last_changed": self._last_changed,
             "recent_evaluations": list(self._recent)[:10],
             **{key: (val := getattr(self, attr)) and val.isoformat() for attr, key in _DT_STATE_FIELDS},

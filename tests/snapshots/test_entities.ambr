@@ -1077,6 +1077,56 @@
     'state': 'off',
   })
 # ---
+# name: test_platform_entities_snapshot[switch][switch.home_rules_prioritise_battery-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('home_rules', 'home_rules_test_entry')]>,
+    'disabled_by': None,
+    'domain': 'switch',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'switch.home_rules_prioritise_battery',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Prioritise Battery',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Prioritise Battery',
+    'platform': 'home_rules',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'prioritise_battery',
+    'unique_id': 'home_rules_test_entry_prioritise_battery',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_platform_entities_snapshot[switch][switch.home_rules_prioritise_battery-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Home Rules Prioritise Battery',
+    }),
+    'context': <ANY>,
+    'entity_id': 'switch.home_rules_prioritise_battery',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'off',
+  })
+# ---
 # name: test_platform_entities_snapshot[switch][switch.home_rules_stop_at_ideal_temperature-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([

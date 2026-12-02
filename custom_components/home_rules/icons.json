@@ -49,6 +49,9 @@
       "only_cool_when_home": {
         "default": "mdi:home-account"
       },
+      "prioritise_battery": {
+        "default": "mdi:battery-charging"
+      },
       "stop_at_comfort_temperature": {
         "default": "mdi:thermometer-check"
       },

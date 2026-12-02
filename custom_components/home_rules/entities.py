@@ -64,7 +64,7 @@ SENSORS = (
 BINARY_SENSORS = tuple(BinarySensorEntityDescription(key=k, translation_key=k, entity_category=_DIAG) for k in ("solar_available", "auto_mode"))
 SWITCHES = tuple(
     SwitchEntityDescription(key=k, translation_key=k, entity_category=_CONF)
-    for k in ("cooling_enabled", "dry_mode_enabled", c.CONF_ONLY_COOL_WHEN_HOME, c.CONF_STOP_AT_COMFORT_TEMPERATURE, c.CONF_SHADE_ENABLED)
+    for k in ("cooling_enabled", "dry_mode_enabled", c.CONF_ONLY_COOL_WHEN_HOME, c.CONF_PRIORITISE_BATTERY, c.CONF_STOP_AT_COMFORT_TEMPERATURE, c.CONF_SHADE_ENABLED)
 )
 SELECTS = (
     SelectDescription(

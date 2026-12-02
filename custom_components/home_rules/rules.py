@@ -38,6 +38,8 @@ R_HUMIDITY_UNAVAILABLE = "Humidity unavailable"
 R_INVALID_TEMPERATURE_RANGE = "Comfort temperature must be above ideal temperature"
 R_NO_ONE_HOME = "No one home"
 R_OCCUPANCY_UNAVAILABLE = "Home occupancy unavailable"
+R_PRIORITISE_BATTERY = "Prioritising battery charging"
+R_BATTERY_SOC_UNAVAILABLE = "Battery state of charge unavailable"
 R_SOLAR_RECOVERY_UNLIKELY = "Solar recovery not forecast"
 
 
@@ -88,6 +90,7 @@ class HomeInput:
     count_power_tolerance: bool = True
     timer_expired: bool = False
     battery_charging: bool = False
+    prioritise_battery: bool = False
     automatic_target_temperature: float | None = None
 
 
@@ -190,6 +193,14 @@ def current_state(home: HomeInput) -> HomeOutput:
     )
 
 
+def _battery_priority_reason(h: HomeInput) -> str | None:
+    if not h.prioritise_battery:
+        return None
+    if h.battery_soc is None:
+        return R_BATTERY_SOC_UNAVAILABLE
+    return R_PRIORITISE_BATTERY if h.battery_soc < 100 else None
+
+
 def _idle_reason(config: RuleParameters, h: HomeInput, activation: str | None, default: str) -> str:
     if not h.cooling_enabled:
         return R_COOLING_DISABLED
@@ -209,6 +220,8 @@ def _idle_reason(config: RuleParameters, h: HomeInput, activation: str | None, d
         return R_BELOW_COOL_SETPOINT
     if h.temperature < config.temperature_threshold:
         return R_BELOW_THRESHOLD
+    if h.have_solar and (battery_reason := _battery_priority_reason(h)) is not None:
+        return battery_reason
     return activation or default
 
 
@@ -224,7 +237,7 @@ def cooling_blocked_reason(config: RuleParameters, h: HomeInput) -> str | None:
     ):
         return None
     target = _evaluate_target_mode(config, h)
-    if h.battery_discharge <= 0 and h.grid_usage <= 0 and target.output is not None:
+    if h.battery_discharge <= 0 and h.grid_usage <= 0 and target.output is not None and _battery_priority_reason(h) is None:
         return None
     return _idle_reason(config, h, target.reason, R_INSUFFICIENT_SOLAR)
 
@@ -312,6 +325,7 @@ def adjust(config: RuleParameters, h: HomeInput, state: CachedState) -> AdjustRe
         and h.temperature >= config.temperature_threshold
         and target.output is not None
         and (not h.only_cool_when_home or h.someone_home is True)
+        and _battery_priority_reason(h) is None
     )
     if h.aircon_mode is AirconMode.OFF and h.now < state.reactivate_at:
         if start_ready and target.output is not None:

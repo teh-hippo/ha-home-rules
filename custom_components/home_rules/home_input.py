@@ -122,6 +122,9 @@ class HomeInputReader:
             if battery_soc is None:
                 coord._fallback_inputs["battery_state_of_charge"] = "invalid"
 
+        if battery_soc is not None:
+            coord._note_battery_soc(battery_soc)
+
         mode = AirconMode.UNKNOWN
         with suppress(ValueError):
             mode = AirconMode(str(climate.state).lower().strip())
@@ -168,6 +171,7 @@ class HomeInputReader:
                 grid_available=grid_live,
                 timer_expired=coord._aircon_timer_finishes_at is not None and timer is None,
                 battery_charging=battery is not None and isfinite(battery_power) and battery_power < -c.BATTERY_DISCHARGE_TOLERANCE,
+                prioritise_battery=coord._battery_priority_pending(),
                 automatic_target_temperature=coord._adjusted_setpoint if coord._auto_mode else None,
             ),
             timer,

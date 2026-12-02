@@ -349,3 +349,67 @@ async def test_high_frequency_generation_updates_keep_full_smoothing_window_and_
     hass.states.async_set("climate.test", "dry", {"temperature": 22.0}, context=Context(user_id="human-2"))
     await hass.async_block_till_done()
     assert hass.states.get("binary_sensor.home_rules_auto_mode").state == "off"
+
+
+async def test_prioritise_battery_latches_for_day_and_resets_on_toggle_or_next_day(hass, init_integration, register_mobile_app, freezer) -> None:
+    from custom_components.home_rules.const import CONF_BATTERY_SOC_ENTITY_ID, CONF_FULL_STATUS_NOTIFICATION_SERVICES, CONF_SMOOTHING_WINDOW
+
+    freezer.move_to(FROZEN_TIME)
+    register_mobile_app("mobile_app_test", webhook_id="wh-1", start_key="start-tok")
+    notify_calls = async_mock_service(hass, "notify", "mobile_app_test")
+    set_mode_calls = async_mock_service(hass, "climate", "set_hvac_mode")
+    async_mock_service(hass, "climate", "set_temperature")
+    hass.states.async_set("sensor.battery_soc", "80", {"unit_of_measurement": "%"})
+    hass.states.async_set("zone.home", "1", {"persons": ["person.sena"]})
+
+    entry = await init_integration(
+        climate="off",
+        generation="6000",
+        temperature="25",
+        options={
+            CONF_BATTERY_SOC_ENTITY_ID: "sensor.battery_soc",
+            CONF_SMOOTHING_WINDOW: 0,
+            CONF_FULL_STATUS_NOTIFICATION_SERVICES: ["notify.mobile_app_test"],
+        },
+    )
+    await hass.services.async_call("select", "select_option", {"entity_id": "select.home_rules_control_mode", "option": "automatic"}, blocking=True)
+    await hass.services.async_call("switch", "turn_on", {"entity_id": "switch.home_rules_prioritise_battery"}, blocking=True)
+    await hass.async_block_till_done()
+
+    assert not set_mode_calls
+    assert hass.states.get("sensor.home_rules_decision").attributes["reason"] == "Prioritising battery charging"
+    assert notify_calls[-1].data["message"] == "Turn on aircon for 1 hr · Prioritising battery charging"
+
+    # Hitting 100% latches today and triggers cooling immediately via the SoC listener.
+    hass.states.async_set("sensor.battery_soc", "100", {"unit_of_measurement": "%"})
+    await hass.async_block_till_done()
+    assert [c.data["hvac_mode"] for c in set_mode_calls] == ["cool"]
+
+    # After dipping below 100% and reloading later the same day (past cooldown), cooling stays unlocked.
+    set_mode_calls.clear()
+    hass.states.async_set("sensor.battery_soc", "85", {"unit_of_measurement": "%"})
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    freezer.tick(timedelta(minutes=20))
+    await hass.services.async_call("button", "press", {"entity_id": "button.home_rules_evaluate_now"}, blocking=True)
+    assert [c.data["hvac_mode"] for c in set_mode_calls] == ["cool"]
+
+    # Toggling the switch resets the latch and holds cooling again at 85%.
+    set_mode_calls.clear()
+    await hass.services.async_call("switch", "turn_off", {"entity_id": "switch.home_rules_prioritise_battery"}, blocking=True)
+    set_mode_calls.clear()
+    await hass.services.async_call("switch", "turn_on", {"entity_id": "switch.home_rules_prioritise_battery"}, blocking=True)
+    await hass.async_block_till_done()
+    assert not set_mode_calls
+    assert hass.states.get("sensor.home_rules_decision").attributes["reason"] == "Prioritising battery charging"
+
+    # Re-latch today, then advance to the following local day and confirm battery priority re-arms.
+    hass.states.async_set("sensor.battery_soc", "100", {"unit_of_measurement": "%"})
+    await hass.async_block_till_done()
+    assert [c.data["hvac_mode"] for c in set_mode_calls] == ["cool"]
+
+    set_mode_calls.clear()
+    hass.states.async_set("sensor.battery_soc", "85", {"unit_of_measurement": "%"})
+    freezer.tick(timedelta(days=1))
+    await hass.services.async_call("button", "press", {"entity_id": "button.home_rules_evaluate_now"}, blocking=True)
+    assert not set_mode_calls
+    assert hass.states.get("sensor.home_rules_decision").attributes["reason"] == "Prioritising battery charging"

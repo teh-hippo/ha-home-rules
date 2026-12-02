@@ -103,6 +103,7 @@ It never starts cooling or controls an inverter reserve.
 
 Battery discharge up to 100 W is treated as noise.
 Battery power should be positive when discharging; use the invert option if the selected sensor reports the opposite sign.
+Enabling **Prioritise Battery** holds automatic cooling starts until the battery reaches 100% once per day (resetting the next day or when toggled), while still showing the warm-house Live Activity prompt if indoor temperature exceeds **Comfort Temperature**.
 
 ## Diagnostics
 

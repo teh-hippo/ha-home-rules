@@ -12,6 +12,7 @@ from custom_components.home_rules.rules import (
     R_ALREADY_DRYING,
     R_AUTO_IDLE,
     R_BATTERY_ENGAGED,
+    R_BATTERY_SOC_UNAVAILABLE,
     R_BELOW_COOL_SETPOINT,
     R_BELOW_THRESHOLD,
     R_COOLING_DISABLED,
@@ -29,6 +30,7 @@ from custom_components.home_rules.rules import (
     R_NO_SOLAR,
     R_OCCUPANCY_UNAVAILABLE,
     R_PAID_POWER,
+    R_PRIORITISE_BATTERY,
     R_REACTIVATE_WAIT,
     R_RUN_ON_EXPIRED,
     R_SOLAR_COOL,
@@ -49,6 +51,7 @@ from custom_components.home_rules.rules import (
     _idle_reason,
     adjust,
     apply_adjustment,
+    cooling_blocked_reason,
     current_state,
 )
 
@@ -318,6 +321,30 @@ def test_disabling_dry_rechecks_cool(auto: bool, generation: float, paid: bool, 
 @pytest.mark.parametrize("start", [21, float("nan"), float("inf")])
 def test_invalid_temperature_range_blocks_start(start: float) -> None:
     assert adjust(replace(PARAMS, temperature_threshold=start), home(generation=6000, temperature=26), CachedState()) == AdjustResult(OUT.NO_CHANGE, R_INVALID_TEMPERATURE_RANGE)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected_adjust", "expected_blocked"),
+    [
+        ({"prioritise_battery": True, "battery_soc": 80, "generation": 6000, "temperature": 25}, AdjustResult(OUT.NO_CHANGE, R_PRIORITISE_BATTERY), R_PRIORITISE_BATTERY),
+        (
+            {"prioritise_battery": True, "battery_soc": None, "generation": 6000, "temperature": 25},
+            AdjustResult(OUT.NO_CHANGE, R_BATTERY_SOC_UNAVAILABLE),
+            R_BATTERY_SOC_UNAVAILABLE,
+        ),
+        ({"prioritise_battery": True, "battery_soc": 100, "generation": 6000, "temperature": 25}, AdjustResult(OUT.COOL, R_SOLAR_COOL), None),
+        ({"prioritise_battery": True, "battery_soc": 50, "have_solar": False, "generation": 0, "temperature": 25}, AdjustResult(OUT.NO_CHANGE, R_NO_SOLAR), R_NO_SOLAR),
+        (
+            {"prioritise_battery": True, "battery_soc": 80, "aircon_mode": AirconMode.COOL, "auto": True, "generation": 6000, "temperature": 25},
+            AdjustResult(OUT.NO_CHANGE, R_NO_CHANGE),
+            None,
+        ),
+    ],
+)
+def test_prioritise_battery_gates_start_only(overrides: dict[str, object], expected_adjust: AdjustResult, expected_blocked: str | None) -> None:
+    inp = home(**overrides)
+    assert adjust(PARAMS, inp, CachedState()) == expected_adjust
+    assert cooling_blocked_reason(PARAMS, inp) == expected_blocked
 
 
 @pytest.mark.parametrize("mode", [AirconMode.COOL, AirconMode.DRY])

@@ -35,6 +35,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
             "cooling_enabled": coordinator.cooling_enabled,
             "dry_mode_enabled": coordinator.dry_mode_enabled,
             "only_cool_when_home": coordinator.only_cool_when_home,
+            "prioritise_battery": coordinator.prioritise_battery,
             "stop_at_comfort_temperature": coordinator.stop_at_comfort_temperature,
             "power_policy": coordinator.power_policy.value,
             "dry_run": coordinator.control_mode is c.ControlMode.MONITOR,
