@@ -11,13 +11,12 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(c.DOMAIN)
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+
     async def apply_shade(_: ServiceCall) -> None:
         entries = hass.config_entries.async_loaded_entries(c.DOMAIN)
-        if len(entries) != 1 or not isinstance(
-            coordinator := getattr(entries[0], "runtime_data", None), HomeRulesCoordinator
-        ):
+        if len(entries) != 1 or not isinstance((coordinator := getattr(entries[0], "runtime_data", None)), HomeRulesCoordinator):
             raise HomeAssistantError("Home Rules is not loaded")
-        await coordinator.async_run_shade_evaluation("service")
+        await coordinator._shade.run_evaluation("service")
 
     hass.services.async_register(c.DOMAIN, c.SERVICE_APPLY_SHADE, apply_shade)
     return True

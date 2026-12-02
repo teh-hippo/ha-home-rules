@@ -13,7 +13,7 @@ _REDACT_KEYS = {
     c.CONF_GENERATION_ENTITY_ID,
     c.CONF_GRID_ENTITY_ID,
     c.CONF_HUMIDITY_ENTITY_ID,
-    c.CONF_NOTIFICATION_SERVICE,
+    c.CONF_FULL_STATUS_NOTIFICATION_SERVICES,
     c.CONF_OCCUPANCY_ENTITY_ID,
     c.CONF_TEMPERATURE_ENTITY_ID,
     c.CONF_SOLAR_RECOVERY_FORECAST_CONFIG_ENTRY_ID,
@@ -32,7 +32,6 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
             "dry_mode_enabled": coordinator.dry_mode_enabled,
             "only_cool_when_home": coordinator.only_cool_when_home,
             "stop_at_comfort_temperature": coordinator.stop_at_comfort_temperature,
-            "automatic_target_notifications": coordinator.automatic_target_notifications,
             "power_policy": coordinator.power_policy.value,
             "dry_run": coordinator.control_mode is c.ControlMode.MONITOR,
         },
@@ -44,4 +43,11 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
         },
         "session": coordinator.last_evaluation,
         "recent_evaluations": coordinator.recent_evaluations,
+        "notifications": coordinator._notifications.diagnostics(),
+        "shade": {
+            "phase": coordinator._shade.phase.value,
+            "decision": coordinator._shade.last_result.reason,
+            "owned_closed": coordinator._shade.owned_closed_entities,
+            "recent_evaluations": coordinator._shade.recent_evaluations,
+        },
     }

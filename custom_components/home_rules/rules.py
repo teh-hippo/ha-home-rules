@@ -1,17 +1,4 @@
-"""Pure decision engine for solar-aware aircon control.
-
-No Home Assistant dependencies — all I/O is handled by the coordinator.
-The engine evaluates environmental inputs and produces adjustment decisions.
-
-Decision tree (high-level):
-  1. Disabled → report DISABLED
-  2. Unknown aircon mode → NO_CHANGE
-  3. Manual runs → arm or hold the timer; stop on expiry or to protect solar charging after departure
-  4. Automatic cooling disabled, or target-stop enabled at target → OFF
-  5. Start automatic cooling when temperature and power qualify
-  6. Battery/grid permitted → finish a solar-started run within its allowance
-  7. Solar only → tolerate brief paid-power use, then stop
-"""
+"""Pure decision engine for solar-aware aircon control."""
 
 from dataclasses import dataclass
 from enum import StrEnum
@@ -19,8 +6,6 @@ from math import isfinite
 from typing import NamedTuple
 
 ALLOWED_FAILURES = 3
-
-# Reason constants — every decision path has a named reason.
 R_NO_SOLAR = "No solar available"
 R_INSUFFICIENT_SOLAR = "Insufficient solar"
 R_PAID_POWER = "Solar run-on allowance"
@@ -78,9 +63,6 @@ class HomeOutput(StrEnum):
     RESET = "Reset"
 
 
-OUT = HomeOutput
-
-
 @dataclass
 class HomeInput:
     aircon_mode: AirconMode
@@ -125,11 +107,7 @@ class RuleParameters:
 
     @property
     def temperature_range_valid(self) -> bool:
-        return (
-            isfinite(self.temperature_cool)
-            and isfinite(self.temperature_threshold)
-            and self.temperature_threshold >= self.temperature_cool
-        )
+        return isfinite(self.temperature_cool) and isfinite(self.temperature_threshold) and self.temperature_threshold >= self.temperature_cool
 
 
 @dataclass
@@ -161,21 +139,16 @@ class CachedState:
         self.clear_pending_action()
 
     def defer_action(self, action: HomeOutput, reason: str) -> None:
-        self.pending_action = action
-        self.pending_at = self.reactivate_at
-        self.pending_reason = reason
+        self.pending_action, self.pending_at, self.pending_reason = action, self.reactivate_at, reason
 
     def clear_pending_action(self) -> None:
-        self.pending_action = None
+        self.pending_action = self.pending_reason = None
         self.pending_at = 0.0
-        self.pending_reason = None
 
     def solar_run_on_deadline(self, config: RuleParameters) -> float | None:
         if self.solar_lost_at is None:
             return None
-        return (
-            self.solar_lost_at + config.grid_usage_delay * config.evaluation_interval + config.solar_run_on_minutes * 60
-        )
+        return self.solar_lost_at + config.grid_usage_delay * config.evaluation_interval + config.solar_run_on_minutes * 60
 
 
 class AdjustResult(NamedTuple):
@@ -184,38 +157,16 @@ class AdjustResult(NamedTuple):
 
 
 class TargetResult(NamedTuple):
-    """Result from _evaluate_target_mode.
-
-    output: the mode to switch to, or None if no action needed.
-    reason: human-readable explanation.
-    is_actionable: True if this represents a real activation reason
-        (not just a status like "Insufficient solar"). Used by
-        _idle_reason to decide whether to surface the reason.
-    """
-
     output: HomeOutput | None
     reason: str
     is_actionable: bool
 
 
-def _evaluate_target_mode(config: RuleParameters, home: HomeInput) -> TargetResult:
-    """Determine what mode the aircon should be in based on current conditions.
-
-    Returns a TargetResult with the suggested mode (or None for no change),
-    a reason string, and whether the reason is actionable (suitable for
-    display as an idle reason when the aircon is off).
-    """
-    h = home
+def _evaluate_target_mode(config: RuleParameters, h: HomeInput) -> TargetResult:
     if not h.have_solar:
         return TargetResult(None, R_NO_SOLAR, True)
-
-    # Solar COOL: generation above cool threshold
     if h.generation >= config.generation_cool_threshold:
-        if h.aircon_mode != AirconMode.COOL:
-            return TargetResult(HomeOutput.COOL, R_SOLAR_COOL, True)
-        return TargetResult(None, R_ALREADY_COOLING, False)
-
-    # Solar DRY: generation above dry threshold, if dry mode is allowed and useful.
+        return TargetResult(HomeOutput.COOL, R_SOLAR_COOL, True) if h.aircon_mode != AirconMode.COOL else TargetResult(None, R_ALREADY_COOLING, False)
     if h.generation >= config.generation_dry_threshold:
         if not config.dry_mode_enabled:
             return TargetResult(None, R_DRY_DISABLED, True)
@@ -226,56 +177,42 @@ def _evaluate_target_mode(config: RuleParameters, home: HomeInput) -> TargetResu
         if h.humidity < config.dry_mode_humidity_cutoff:
             return TargetResult(None, R_HUMIDITY_TOO_LOW, True)
         return TargetResult(HomeOutput.DRY, R_SOLAR_DRY, True)
-
     return TargetResult(None, R_INSUFFICIENT_SOLAR, False)
 
 
 def current_state(home: HomeInput) -> HomeOutput:
-    """Map the current aircon mode to a HomeOutput value."""
     if not home.enabled:
         return HomeOutput.DISABLED
     if home.timer and home.aircon_mode != AirconMode.OFF:
         return HomeOutput.TIMER
-    return {AirconMode.COOL: HomeOutput.COOL, AirconMode.DRY: HomeOutput.DRY}.get(
-        home.aircon_mode,
-        HomeOutput.OFF if home.aircon_mode in (AirconMode.OFF, AirconMode.UNKNOWN) else HomeOutput.ON,
+    return {AirconMode.COOL: HomeOutput.COOL, AirconMode.DRY: HomeOutput.DRY, AirconMode.OFF: HomeOutput.OFF, AirconMode.UNKNOWN: HomeOutput.OFF}.get(
+        home.aircon_mode, HomeOutput.ON
     )
 
 
-def _idle_reason(config: RuleParameters, home: HomeInput, activation: str | None, default: str) -> str:
-    """Explain why the aircon is idle (off and not activating).
-
-    Checks are in priority order — first match wins.
-    """
-    if not home.cooling_enabled:
+def _idle_reason(config: RuleParameters, h: HomeInput, activation: str | None, default: str) -> str:
+    if not h.cooling_enabled:
         return R_COOLING_DISABLED
     if not config.temperature_range_valid:
         return R_INVALID_TEMPERATURE_RANGE
-    if not home.temperature_available or home.temperature is None:
+    if not h.temperature_available or h.temperature is None:
         return R_TEMPERATURE_UNAVAILABLE
-    if home.only_cool_when_home and home.someone_home is None:
+    if h.only_cool_when_home and h.someone_home is None:
         return R_OCCUPANCY_UNAVAILABLE
-    if home.only_cool_when_home and home.someone_home is False:
+    if h.only_cool_when_home and h.someone_home is False:
         return R_NO_ONE_HOME
-    if home.battery_discharge > 0:
+    if h.battery_discharge > 0:
         return R_BATTERY_ENGAGED
-    if home.grid_usage > 0:
+    if h.grid_usage > 0:
         return R_GRID_TOO_HIGH
-    if home.temperature <= config.temperature_cool:
+    if h.temperature <= config.temperature_cool:
         return R_BELOW_COOL_SETPOINT
-    if home.temperature < config.temperature_threshold:
+    if h.temperature < config.temperature_threshold:
         return R_BELOW_THRESHOLD
     return activation or default
 
 
-def _stop(
-    config: RuleParameters,
-    home: HomeInput,
-    state: CachedState,
-    reason: str,
-    *,
-    immediate: bool = False,
-) -> AdjustResult:
+def _stop(config: RuleParameters, home: HomeInput, state: CachedState, reason: str, *, immediate: bool = False) -> AdjustResult:
     if not immediate and home.now < state.reactivate_at:
         state.defer_action(HomeOutput.OFF, reason)
         return AdjustResult(HomeOutput.NO_CHANGE, R_STATE_CHANGE_WAIT)
@@ -283,62 +220,44 @@ def _stop(
     return AdjustResult(HomeOutput.OFF, reason)
 
 
-def _automatic_target(config: RuleParameters, home: HomeInput, fallback: float | None = None) -> float:
-    if home.automatic_target_temperature is not None:
-        return home.automatic_target_temperature
-    return fallback if fallback is not None else config.temperature_cool
-
-
-def _solar_run_on(config: RuleParameters, home: HomeInput, state: CachedState) -> AdjustResult | None:
-    sufficient = home.have_solar and home.grid_usage <= 0 and home.battery_discharge <= 0
+def _solar_run_on(config: RuleParameters, h: HomeInput, state: CachedState) -> AdjustResult | None:
     tolerance = max(1, config.grid_usage_delay) * config.evaluation_interval
-    if sufficient:
+    if h.have_solar and h.grid_usage <= 0 and h.battery_discharge <= 0:
         state.solar_run_eligible = True
         if state.solar_lost_at is not None:
-            if state.solar_recovered_at is None:
-                state.solar_recovered_at = home.now
-            if home.now - state.solar_recovered_at >= tolerance:
+            state.solar_recovered_at = state.solar_recovered_at or h.now
+            if h.now - state.solar_recovered_at >= tolerance:
                 state.solar_lost_at = state.solar_recovered_at = None
         return None
     state.solar_recovered_at = None
-    if not home.allow_paid_power or not state.solar_run_eligible or config.solar_run_on_minutes <= 0:
+    if not h.allow_paid_power or not state.solar_run_eligible or config.solar_run_on_minutes <= 0:
         return None
-    if state.solar_lost_at is None:
-        state.solar_lost_at = home.now
-    deadline = state.solar_run_on_deadline(config)
-    tolerance_deadline = state.solar_lost_at + max(1, config.grid_usage_delay) * config.evaluation_interval
-    if home.solar_forecast_recovery is False and home.now >= tolerance_deadline:
-        return _stop(config, home, state, R_SOLAR_RECOVERY_UNLIKELY)
-    if deadline is not None and home.now >= deadline:
-        return _stop(config, home, state, R_RUN_ON_EXPIRED)
+    state.solar_lost_at = h.now if state.solar_lost_at is None else state.solar_lost_at
+    if h.solar_forecast_recovery is False and h.now >= state.solar_lost_at + tolerance:
+        return _stop(config, h, state, R_SOLAR_RECOVERY_UNLIKELY)
+    if (deadline := state.solar_run_on_deadline(config)) is not None and h.now >= deadline:
+        return _stop(config, h, state, R_RUN_ON_EXPIRED)
     state.tolerated = 0
     return AdjustResult(HomeOutput.NO_CHANGE, R_PAID_POWER)
 
 
-def adjust(config: RuleParameters, home: HomeInput, state: CachedState) -> AdjustResult:
-    """Core decision function. Evaluates inputs and returns the adjustment to make.
-
-    Mutates `state` (tolerance counters, reactivation delay, last output).
-    """
-    h = home
+def adjust(config: RuleParameters, h: HomeInput, state: CachedState) -> AdjustResult:
     state.clear_pending_action()
     if h.aircon_mode is AirconMode.OFF or not h.auto:
         state.clear_solar_run()
     if not h.enabled:
         state.tolerated = 0
         state.clear_solar_run()
-        out = HomeOutput.NO_CHANGE if state.last is HomeOutput.DISABLED else HomeOutput.DISABLED
-        return AdjustResult(out, R_DISABLED)
-    if h.aircon_mode == AirconMode.UNKNOWN:
+        return AdjustResult(HomeOutput.NO_CHANGE if state.last is HomeOutput.DISABLED else HomeOutput.DISABLED, R_DISABLED)
+    if h.aircon_mode is AirconMode.UNKNOWN:
         return AdjustResult(HomeOutput.NO_CHANGE, R_UNKNOWN_MODE)
-    if h.aircon_mode is not AirconMode.OFF and (not h.auto or h.aircon_mode not in (AirconMode.COOL, AirconMode.DRY)):
+
+    auto_running = h.auto and h.aircon_mode in (AirconMode.COOL, AirconMode.DRY)
+    if h.aircon_mode is not AirconMode.OFF and not auto_running:
         if h.timer_expired or (state.last is HomeOutput.TIMER and not h.timer):
             return _stop(config, h, state, R_TIMER_EXPIRED)
         state.tolerated = 0
-        if not h.timer:
-            state.manual_seen_home = h.someone_home is True
-            return AdjustResult(HomeOutput.TIMER, R_MANUAL)
-        if state.last in (HomeOutput.COOL, HomeOutput.DRY, HomeOutput.ON):
+        if not h.timer or state.last in (HomeOutput.COOL, HomeOutput.DRY, HomeOutput.ON):
             state.manual_seen_home = h.someone_home is True
             return AdjustResult(HomeOutput.TIMER, R_MANUAL)
         if h.someone_home is True:
@@ -357,19 +276,14 @@ def adjust(config: RuleParameters, home: HomeInput, state: CachedState) -> Adjus
             return _stop(config, h, state, R_MANUAL_SOLAR_CHARGING)
         return AdjustResult(HomeOutput.NO_CHANGE, R_NO_CHANGE)
 
-    if h.auto and not h.cooling_enabled and h.aircon_mode in (AirconMode.COOL, AirconMode.DRY):
-        return _stop(config, h, state, R_COOLING_DISABLED, immediate=True)
-    if (
-        h.auto
-        and h.aircon_mode in (AirconMode.COOL, AirconMode.DRY)
-        and config.stop_at_comfort_temperature
-        and h.temperature_available
-        and h.temperature is not None
-        and h.temperature <= _automatic_target(config, h)
-    ):
-        return _stop(config, h, state, R_TARGET_REACHED)
+    if auto_running:
+        if not h.cooling_enabled:
+            return _stop(config, h, state, R_COOLING_DISABLED, immediate=True)
+        auto_target = h.automatic_target_temperature if h.automatic_target_temperature is not None else config.temperature_cool
+        if config.stop_at_comfort_temperature and h.temperature_available and h.temperature is not None and h.temperature <= auto_target:
+            return _stop(config, h, state, R_TARGET_REACHED)
+
     target = _evaluate_target_mode(config, h)
-    occupancy_allows_start = not h.only_cool_when_home or h.someone_home is True
     start_ready = (
         h.aircon_mode is AirconMode.OFF
         and h.cooling_enabled
@@ -380,7 +294,7 @@ def adjust(config: RuleParameters, home: HomeInput, state: CachedState) -> Adjus
         and h.temperature is not None
         and h.temperature >= config.temperature_threshold
         and target.output is not None
-        and occupancy_allows_start
+        and (not h.only_cool_when_home or h.someone_home is True)
     )
     if h.aircon_mode is AirconMode.OFF and h.now < state.reactivate_at:
         if start_ready and target.output is not None:
@@ -391,26 +305,20 @@ def adjust(config: RuleParameters, home: HomeInput, state: CachedState) -> Adjus
         state.solar_run_eligible = True
         return AdjustResult(target.output, target.reason)
 
-    if h.auto and h.aircon_mode is AirconMode.DRY and not config.dry_mode_enabled:
-        if (
-            target.output is HomeOutput.COOL
-            and h.temperature_available
-            and h.grid_usage <= 0
-            and h.battery_discharge <= 0
-        ):
+    if auto_running and h.aircon_mode is AirconMode.DRY and not config.dry_mode_enabled:
+        if target.output is HomeOutput.COOL and h.temperature_available and h.grid_usage <= 0 and h.battery_discharge <= 0:
             state.tolerated = 0
             return AdjustResult(target.output, target.reason)
         return _stop(config, h, state, R_DRY_DISABLED)
-    activation = target.reason if target.is_actionable else None
 
-    if h.auto and h.aircon_mode in (AirconMode.COOL, AirconMode.DRY) and h.only_cool_when_home:
+    activation = target.reason if target.is_actionable else None
+    if auto_running and h.only_cool_when_home:
         if h.someone_home is None:
             return _stop(config, h, state, R_OCCUPANCY_UNAVAILABLE)
         if h.someone_home is False:
             return _stop(config, h, state, R_NO_ONE_HOME)
 
-    # --- Aircon is OFF ---
-    if h.aircon_mode == AirconMode.OFF:
+    if h.aircon_mode is AirconMode.OFF:
         state.tolerated = 0
         if h.auto:
             return AdjustResult(HomeOutput.OFF, _idle_reason(config, h, activation, R_AUTO_IDLE))
@@ -418,50 +326,36 @@ def adjust(config: RuleParameters, home: HomeInput, state: CachedState) -> Adjus
             return AdjustResult(HomeOutput.RESET, R_TIMER_EXPIRED)
         return AdjustResult(HomeOutput.NO_CHANGE, _idle_reason(config, h, activation, R_NO_CHANGE))
 
-    if h.auto and (run_on := _solar_run_on(config, h, state)) is not None:
+    if (run_on := _solar_run_on(config, h, state)) is not None:
         return run_on
-
-    # --- Cooling run + grid draw (or no solar) ---
-    if h.auto and (not h.have_solar or h.grid_usage > 0 or h.battery_discharge > 0):
+    if not h.have_solar or h.grid_usage > 0 or h.battery_discharge > 0:
+        tol_reason = R_BATTERY_TOLERATED if h.battery_discharge > 0 else R_GRID_TOLERATED
         if not h.count_power_tolerance:
-            reason = R_BATTERY_TOLERATED if h.battery_discharge > 0 else R_GRID_TOLERATED
-            return AdjustResult(HomeOutput.NO_CHANGE, reason)
+            return AdjustResult(HomeOutput.NO_CHANGE, tol_reason)
         state.tolerated += 1
         if state.tolerated < config.grid_usage_delay:
             if target.output is not None and h.temperature_available and h.battery_discharge <= 0:
                 return AdjustResult(target.output, target.reason)
-            return AdjustResult(
-                HomeOutput.NO_CHANGE, R_BATTERY_TOLERATED if h.battery_discharge > 0 else R_GRID_TOLERATED
-            )
+            return AdjustResult(HomeOutput.NO_CHANGE, tol_reason)
         return _stop(config, h, state, R_BATTERY_ENGAGED if h.battery_discharge > 0 else R_GRID_TOO_HIGH)
-    # --- Cooling run + free solar ---
-    if h.auto:
-        state.tolerated = 0
-        if not h.temperature_available or h.temperature is None:
-            return AdjustResult(HomeOutput.NO_CHANGE, R_TEMPERATURE_UNAVAILABLE)
-        if target.output is not None:
-            return AdjustResult(target.output, target.reason)
-        return AdjustResult(HomeOutput.NO_CHANGE, activation or R_NO_CHANGE)
 
-    return AdjustResult(HomeOutput.NO_CHANGE, R_NO_CHANGE)
+    state.tolerated = 0
+    if not h.temperature_available or h.temperature is None:
+        return AdjustResult(HomeOutput.NO_CHANGE, R_TEMPERATURE_UNAVAILABLE)
+    if target.output is not None:
+        return AdjustResult(target.output, target.reason)
+    return AdjustResult(HomeOutput.NO_CHANGE, activation or R_NO_CHANGE)
 
 
 def apply_adjustment(session: CachedState, current: HomeOutput, adjustment: HomeOutput) -> bool:
-    """Track whether an adjustment was successfully applied.
-
-    Returns True if the adjustment should proceed, False if too many
-    consecutive failures to change to the same state.
-    """
     if adjustment in (HomeOutput.NO_CHANGE, HomeOutput.RESET):
         if adjustment is HomeOutput.RESET:
             session.last = current
         session.failed_to_change = 0
         return True
-
-    if session.last is None or session.last != adjustment:
+    if session.last != adjustment:
         session.last = adjustment
         session.failed_to_change = 0
         return True
-
     session.failed_to_change += 1
     return session.failed_to_change <= ALLOWED_FAILURES

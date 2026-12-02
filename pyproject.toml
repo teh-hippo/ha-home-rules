@@ -36,8 +36,6 @@ warn_unreachable = true
 module = [
     "homeassistant.*",
     "pytest_homeassistant.*",
-    "voluptuous",
-    "voluptuous.*",
 ]
 ignore_missing_imports = true
 

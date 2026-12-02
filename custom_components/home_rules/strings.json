@@ -63,9 +63,7 @@
           "solar_run_on_minutes": "Solar run-on allowance (minutes)",
           "smoothing_window": "Smoothing window (evaluations)",
           "grid_invert": "Grid sensor reports export as positive (invert sign)",
-          "notification_service": "Diagnostics notification service (optional)",
-          "comfort_notification_service": "Comfort prompts and aircon timer service (optional)",
-          "full_status_notification_services": "Home Comfort Live Activity recipients (optional)",
+          "full_status_notification_services": "Home Comfort Live Activity recipients",
           "solar_shading": "Solar Shading",
           "morning_cover_entity_id": "Morning curtain",
           "afternoon_cover_entity_id": "Afternoon curtain",
@@ -160,9 +158,6 @@
       },
       "stop_at_comfort_temperature": {
         "name": "Stop at Ideal Temperature"
-      },
-      "automatic_target_notifications": {
-        "name": "Automatic Target Notifications"
       },
       "automatic_sun_shading": {
         "name": "Automatic Sun Shading"

@@ -1,8 +1,7 @@
-# fmt: off
-# ruff: noqa: E501, E701, E702
-
-import asyncio
+from collections import deque
 from collections.abc import Mapping
+from copy import deepcopy
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -10,477 +9,572 @@ from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 from homeassistant.util import dt as dt_util
 
 from . import const as c
-from .rules import AirconMode, HomeInput, HomeOutput, RuleParameters
+from .rules import AirconMode, HomeInput, HomeOutput
 from .shade_rules import ShadePhase
 
 if TYPE_CHECKING:
     from .coordinator import HomeRulesCoordinator
 
+_START_HANDSHAKE_SECONDS = 30.0
+_START_RETRY_SECONDS = 300.0
+_MAX_START_ATTEMPTS = 2
+_MAX_CLEAR_AGE_SECONDS = 12 * 3600.0
+
+
+@dataclass(slots=True)
+class ActivityCandidate:
+    kind: str
+    episode: str
+    payload: dict[str, Any]
+    alert_key: str | None = None
+    required_run_id: str | None = None
+
+
+@dataclass(slots=True)
+class LiveActivityState:
+    phase: str = "starting"
+    kind: str = ""
+    episode: str = ""
+    attempted_payload: dict[str, Any] = field(default_factory=dict)
+    started_at: float = 0.0
+    last_attempted_at: float = 0.0
+    start_attempts: int = 0
+    token_seen: bool = False
+    token_expires_at: float = 0.0
+    comfort_alert_attempted: str | None = None
+    dismissed_episodes: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True, slots=True)
+class TokenInfo:
+    active: bool
+    expires_at: float
+
+
+def mobile_app_live_activity_support(hass: Any, service: str) -> bool | None:
+    """Return True/False if mobile_app knows Live Activity support, or None if unavailable."""
+    mobile_app = hass.data.get("mobile_app")
+    if not isinstance(mobile_app, Mapping):
+        return True
+    entries = mobile_app.get("config_entries")
+    targets = getattr(mobile_app.get("notify"), "registered_targets", None)
+    if not isinstance(targets, Mapping) or not isinstance(entries, Mapping):
+        return None
+    entry = entries.get(targets.get(service.removeprefix("notify.")))
+    if entry is None:
+        return None
+    app_data = entry.data.get("app_data", {})
+    return bool(isinstance(app_data, Mapping) and app_data.get("start_live_activity_token"))
+
 
 class NotificationController:
     def __init__(self, coordinator: HomeRulesCoordinator) -> None:
         self.coordinator = coordinator
-        self.comfort_prompt_sent = False
-        self.comfort_prompt_service: str | None = None
-        self.live_activity_active = False
-        self.live_activity_mode: str | None = None
-        self.live_activity_title: str | None = None
-        self.live_activity_timer: int | None = None
-        self.live_activity_metrics: str | None = None
-        self.live_activity_service: str | None = None
-        self.live_activity_completed_at: datetime | None = None
-        self.full_status_active = False
-        self.full_status_title: str | None = None
-        self.full_status_completed_at: datetime | None = None
-        self.aircon_timer_completion_pending = False
-        self.live_activity_cleanup_task: asyncio.Task[None] | None = None
-        self.target_notified = False
-        self.manual_target_armed = False
-        self.comfort_action_pending = False
-        self.pending_action_notification: str | None = None
-        self.pending_action_notification_at: float = 0.0
-        self.pending_action_notification_service: str | None = None
-        self.startup_notification_cleanup_pending = False
-        self.timer_tag_last_clear_at: datetime | None = None
+        self.live_activity_states: dict[str, LiveActivityState] = {}
+        self._dispatches: deque[dict[str, Any]] = deque(maxlen=20)
 
     def restore(self, stored: Mapping[str, Any]) -> None:
-        self.comfort_prompt_sent = bool(stored.get("comfort_prompt_sent", False))
-        self.comfort_prompt_service = stored.get("comfort_prompt_service")
-        self.live_activity_active = bool(stored.get("live_activity_active", False))
-        self.live_activity_mode = stored.get("live_activity_mode")
-        self.live_activity_title = stored.get("live_activity_title")
-        self.live_activity_timer = stored.get("live_activity_timer")
-        self.live_activity_metrics = stored.get("live_activity_metrics")
-        self.live_activity_service = stored.get("live_activity_service")
-        self.aircon_timer_completion_pending = bool(stored.get("aircon_timer_completion_pending", False))
-        self.live_activity_completed_at = self._parse_datetime(stored.get("live_activity_completed_at"))
-        self.full_status_active = bool(stored.get("full_status_active", False))
-        self.full_status_title = stored.get("full_status_title")
-        self.full_status_completed_at = self._parse_datetime(stored.get("full_status_completed_at"))
-        self.target_notified = bool(stored.get("target_notified", False))
-        self.manual_target_armed = bool(stored.get("manual_target_armed", False))
-        self.comfort_action_pending = bool(stored.get("comfort_action_pending", False))
-        self.pending_action_notification = stored.get("pending_action_notification")
-        self.pending_action_notification_at = float(stored.get("pending_action_notification_at", 0))
-        self.pending_action_notification_service = stored.get("pending_action_notification_service")
-        self.startup_notification_cleanup_pending = bool(
-            stored.get("live_activity_service")
-            or stored.get("full_status_title")
-        )
-        self.timer_tag_last_clear_at = self._parse_datetime(stored.get("timer_tag_last_clear_at"))
-
-    @staticmethod
-    def _parse_datetime(value: object) -> datetime | None:
-        return dt_util.parse_datetime(str(value)) if value else None
+        self.live_activity_states = {}
+        states = stored.get("live_activity_states")
+        if not isinstance(states, Mapping):
+            return
+        for service, raw in states.items():
+            if not isinstance(raw, Mapping):
+                continue
+            try:
+                self.live_activity_states[str(service)] = LiveActivityState(
+                    phase=str(raw.get("phase", "starting")),
+                    kind=str(raw.get("kind", "")),
+                    episode=str(raw.get("episode", "")),
+                    attempted_payload=deepcopy(dict(raw.get("attempted_payload", {}))),
+                    started_at=float(raw.get("started_at", 0)),
+                    last_attempted_at=float(raw.get("last_attempted_at", 0)),
+                    start_attempts=int(raw.get("start_attempts", 0)),
+                    token_seen=bool(raw.get("token_seen", False)),
+                    token_expires_at=float(raw.get("token_expires_at", 0)),
+                    comfort_alert_attempted=raw.get("comfort_alert_attempted"),
+                    dismissed_episodes=[str(ep) for ep in raw.get("dismissed_episodes", [])],
+                )
+            except TypeError, ValueError:
+                continue
 
     def stored_state(self) -> dict[str, Any]:
-        return {
-            "comfort_prompt_sent": self.comfort_prompt_sent,
-            "comfort_prompt_service": self.comfort_prompt_service,
-            "live_activity_active": self.live_activity_active,
-            "live_activity_mode": self.live_activity_mode,
-            "live_activity_title": self.live_activity_title,
-            "live_activity_timer": self.live_activity_timer,
-            "live_activity_metrics": self.live_activity_metrics,
-            "live_activity_service": self.live_activity_service,
-            "live_activity_completed_at": self.live_activity_completed_at and self.live_activity_completed_at.isoformat(),
-            "full_status_active": self.full_status_active,
-            "full_status_title": self.full_status_title,
-            "full_status_completed_at": self.full_status_completed_at and self.full_status_completed_at.isoformat(),
-            "aircon_timer_completion_pending": self.aircon_timer_completion_pending,
-            "target_notified": self.target_notified,
-            "manual_target_armed": self.manual_target_armed,
-            "comfort_action_pending": self.comfort_action_pending,
-            "pending_action_notification": self.pending_action_notification,
-            "pending_action_notification_at": self.pending_action_notification_at,
-            "pending_action_notification_service": self.pending_action_notification_service,
-            "timer_tag_last_clear_at": self.timer_tag_last_clear_at and self.timer_tag_last_clear_at.isoformat(),
-        }
-
-    async def shutdown(self) -> None:
-        if self.live_activity_cleanup_task is not None:
-            self.live_activity_cleanup_task.cancel()
-            await asyncio.gather(self.live_activity_cleanup_task, return_exceptions=True)
-            self.live_activity_cleanup_task = None
+        return {"live_activity_states": {svc: asdict(st) for svc, st in self.live_activity_states.items()}}
 
     @property
-    def comfort_service(self) -> str:
-        options = self.coordinator.config_entry.options
-        return str(options.get(c.CONF_COMFORT_NOTIFICATION_SERVICE, options.get(c.CONF_NOTIFICATION_SERVICE, ""))).strip()
+    def configured_services(self) -> tuple[str, ...]:
+        configured = self.coordinator.config_entry.options.get(c.CONF_FULL_STATUS_NOTIFICATION_SERVICES, [])
+        if isinstance(configured, str):
+            configured = [configured]
+        return tuple(dict.fromkeys(svc for raw in configured if (svc := str(raw).strip()).startswith("notify.mobile_app_")))
 
     @property
     def full_status_services(self) -> tuple[str, ...]:
-        configured = self.coordinator.config_entry.options.get(c.CONF_FULL_STATUS_NOTIFICATION_SERVICES, [])
-        if isinstance(configured, str): configured = [configured]
-        return tuple(str(service).strip() for service in configured if str(service).strip())
+        return tuple(svc for svc in self.configured_services if mobile_app_live_activity_support(self.coordinator.hass, svc) is True)
 
-    async def send(self, data: dict[str, Any], service: str | None = None) -> bool:
-        service = service if service is not None else str(self.coordinator.config_entry.options.get(c.CONF_NOTIFICATION_SERVICE, "")).strip()
-        if not service: self.coordinator._clear_issue(c.ISSUE_NOTIFICATION_SERVICE); return False
-        domain, name = service.split(".", 1) if "." in service else ("notify", service)
+    def _token_info(self, service: str) -> TokenInfo | None:
+        try:
+            mobile_app = self.coordinator.hass.data.get("mobile_app")
+            if not isinstance(mobile_app, Mapping):
+                return None
+            targets = getattr(mobile_app.get("notify"), "registered_targets", None)
+            if not isinstance(targets, Mapping):
+                return None
+            webhook_id = targets.get(service.removeprefix("notify."))
+            if not webhook_id:
+                return None
+            stored = mobile_app.get("live_activity_tokens", {}).get(webhook_id, {}).get(c.NOTIFICATION_TAG_TIMER)
+            if not isinstance(stored, Mapping):
+                return TokenInfo(False, 0.0)
+            expires_at = float(stored.get("expires_at", 0))
+            return TokenInfo(expires_at > dt_util.utcnow().timestamp(), expires_at)
+        except AttributeError, TypeError, ValueError:
+            return None
+
+    async def send(self, payload: dict[str, Any], service: str) -> bool:
+        domain, _, name = service.partition(".")
+        if domain != "notify" or not name:
+            return False
         if not self.coordinator.hass.services.has_service(domain, name):
             self.coordinator._create_issue(c.ISSUE_NOTIFICATION_SERVICE, {"service": service})
             return False
         self.coordinator._clear_issue(c.ISSUE_NOTIFICATION_SERVICE)
-        try: await self.coordinator.hass.services.async_call(domain, name, data, blocking=True)
-        except (HomeAssistantError, TimeoutError):
+        try:
+            await self.coordinator.hass.services.async_call(domain, name, payload, blocking=True)
+        except HomeAssistantError, TimeoutError:
             self.coordinator._create_issue(c.ISSUE_NOTIFICATION_SERVICE, {"service": service})
             return False
         return True
 
-    async def clear(self, tag: str, *, service: str | None = None) -> bool:
-        return await self.send({"message": "clear_notification", "data": {"tag": tag}}, service)
+    async def clear(self, service: str) -> bool:
+        return await self.send({"message": "clear_notification", "data": {"tag": c.NOTIFICATION_TAG_TIMER}}, service)
 
     async def sync_live_activity(self, home: HomeInput, timer: datetime | None) -> None:
-        if timer is None:
-            service = self.live_activity_service or self.comfort_service
-            completion_times = (
-                self.live_activity_completed_at,
-                self.full_status_completed_at,
-            )
-            completion_active = any(
-                completed_at is not None
-                and (dt_util.utcnow() - completed_at).total_seconds() < c.TIMER_COMPLETION_MINUTES * 60
-                for completed_at in completion_times
-            )
-            reconcile_due = self.startup_notification_cleanup_pending or (
-                self.timer_tag_last_clear_at is not None
-                and (dt_util.utcnow() - self.timer_tag_last_clear_at).total_seconds()
-                >= c.NOTIFICATION_RECONCILE_MINUTES * 60
-            )
-            if (
-                home.aircon_mode is AirconMode.OFF
-                and not self.aircon_timer_completion_pending
-                and not completion_active
-                and reconcile_due
-            ):
-                services = dict.fromkeys(
-                    filter(None, (service, self.comfort_service, *self.full_status_services))
-                )
-                cleared = True
-                for recipient in services:
-                    cleared = await self.clear(c.NOTIFICATION_TAG_TIMER, service=recipient) and cleared
-                if services and cleared:
-                    self.timer_tag_last_clear_at = dt_util.utcnow()
-                    self.startup_notification_cleanup_pending = False
-            if self.aircon_timer_completion_pending and home.aircon_mode is not AirconMode.OFF: return
-            if self.aircon_timer_completion_pending and home.aircon_mode is AirconMode.OFF:
-                self.aircon_timer_completion_pending = False
-                self.live_activity_completed_at = dt_util.utcnow()
-                self.live_activity_mode = "complete"
-                completion = self.stopped_activity(home)
-                if self.live_activity_title is not None and self.live_activity_title != completion["title"]:
-                    await self.clear(c.NOTIFICATION_TAG_TIMER, service=service)
-                if await self.send(completion, service):
-                    self.live_activity_active = True
-                    self.live_activity_title = str(completion["title"])
-                self.schedule_cleanup()
-                await self.sync_full_status_activity(home, None)
-                return
-            if self.live_activity_completed_at is not None:
-                elapsed = (dt_util.utcnow() - self.live_activity_completed_at).total_seconds()
-                if elapsed < c.TIMER_COMPLETION_MINUTES * 60:
-                    self.schedule_cleanup()
-                    return
-            if self.live_activity_active and await self.clear(c.NOTIFICATION_TAG_TIMER, service=service):
-                self.live_activity_active = False; self.live_activity_mode = None; self.live_activity_title = None; self.live_activity_timer = None; self.live_activity_metrics = None
-            self.live_activity_completed_at = None
-            await self.sync_full_status_activity(home, None)
+        if home.aircon_mode is AirconMode.UNKNOWN:
             return
-        if self.live_activity_completed_at is not None:
-            self.live_activity_completed_at = None
-            if self.live_activity_cleanup_task is not None:
-                self.live_activity_cleanup_task.cancel()
-                self.live_activity_cleanup_task = None
-        mode = home.aircon_mode.value
-        service = self.comfort_service
-        timer_timestamp = int(timer.timestamp())
+        now = dt_util.utcnow().timestamp()
+        candidates, valid_episodes = self._build_candidates(home, timer, now)
+        configured_raw = set(self.configured_services)
+
+        for service in list(self.live_activity_states):
+            if service not in configured_raw or mobile_app_live_activity_support(self.coordinator.hass, service) is False:
+                await self._reconcile_clear(service, self._token_info(service), now, removed=True)
+
+        for service in self.full_status_services:
+            token = self._token_info(service)
+            state = self.live_activity_states.get(service)
+            if state is not None:
+                state.dismissed_episodes = [ep for ep in state.dismissed_episodes if ep in valid_episodes]
+                if state.phase == "starting" and ((token is not None and token.active) or (token is None and now - state.started_at >= _START_HANDSHAKE_SECONDS)):
+                    state.phase = "active"
+                    if token is not None:
+                        state.token_seen, state.token_expires_at = True, token.expires_at
+                    await self.coordinator._save_state()
+                elif state.phase in ("active", "completed") and token is not None and not token.active and state.token_seen and state.token_expires_at > now:
+                    if state.episode and state.episode not in state.dismissed_episodes:
+                        state.dismissed_episodes.append(state.episode)
+                    state.phase = "dismissed"
+                    await self.coordinator._save_state()
+            candidate = self._select_candidate(candidates, state)
+            if candidate is None:
+                await self._reconcile_clear(service, token, now)
+            else:
+                await self._reconcile_candidate(service, candidate, token, now)
+        self._schedule_sync_deadlines()
+
+    def render_live_activity_candidates(self, home: HomeInput, timer: datetime | None) -> list[ActivityCandidate]:
+        return self._build_candidates(home, timer, dt_util.utcnow().timestamp())[0]
+
+    def _build_candidates(self, home: HomeInput, timer: datetime | None, now: float) -> tuple[list[ActivityCandidate], set[str]]:
+        coord = self.coordinator
+        shade_rec = coord._shade.recommendation()
+        shade_active = bool(shade_rec and coord.automatic_sun_shading and coord._shade.phase in (ShadePhase.MANUAL, ShadePhase.DEFERRED))
+        shade_episode = f"shade:{coord._shade.phase.value}:{shade_rec}" if shade_active else None
         metrics = self.metrics_text(home)
-        if self.live_activity_active and self.live_activity_mode == mode and self.live_activity_timer == timer_timestamp and self.live_activity_metrics == metrics and self.live_activity_service == service:
-            await self.sync_full_status_activity(home, timer)
-            return
-        if self.live_activity_active and self.live_activity_service != service:
-            await self.clear(c.NOTIFICATION_TAG_TIMER, service=self.live_activity_service)
-        data = self.running_activity(home, timer)
-        title = str(data["title"])
-        if self.live_activity_active and self.live_activity_title != title:
-            await self.clear(c.NOTIFICATION_TAG_TIMER, service=service)
-            self.live_activity_active = False
-        data["data"]["silent"] = self.live_activity_active
-        if await self.send(data, service):
-            self.live_activity_active = True; self.live_activity_mode = mode; self.live_activity_title = title; self.live_activity_timer = timer_timestamp; self.live_activity_metrics = metrics; self.live_activity_service = service
-        await self.sync_full_status_activity(home, timer)
+        candidates: list[ActivityCandidate] = []
 
-    async def sync_full_status_activity(self, home: HomeInput, timer: datetime | None) -> None:
-        services = self.full_status_services
-        if not services: return
-        aircon_running = home.aircon_mode not in (AirconMode.OFF, AirconMode.UNKNOWN)
-        shade_recommendation = self.coordinator._shade.recommendation()
-        shade_active = bool(shade_recommendation) and self.coordinator.automatic_sun_shading and self.coordinator._shade.last_result.phase in (
-            ShadePhase.MANUAL, ShadePhase.DEFERRED
-        )
-        if aircon_running or shade_active:
-            was_active = self.full_status_active
-            self.full_status_completed_at = None
-            self.full_status_active = True
-            shade_status = f" · {shade_recommendation}" if shade_recommendation else ""
-            details = self.running_activity(home, timer, shade_status=shade_status, shade_active=shade_active)
-            title = str(details["title"])
-            if was_active and self.full_status_title != title:
-                for service in services: await self.clear(c.NOTIFICATION_TAG_TIMER, service=service)
-                was_active = False
-            self.full_status_title = title
-            details["data"]["silent"] = was_active
-            for service in services: await self.send(details, service)
-            return
-        if self.full_status_active and self.full_status_title == "Home Comfort":
-            cleared = True
-            for service in services:
-                cleared = await self.clear(c.NOTIFICATION_TAG_TIMER, service=service) and cleared
-            if cleared: self.full_status_active = False; self.full_status_title = None
-            return
-        if not self.full_status_active and self.full_status_completed_at is None: return
-        if self.full_status_completed_at is None:
-            self.full_status_completed_at = dt_util.utcnow()
-            completion = self.stopped_activity(home)
-            title = str(completion["title"])
-            if self.full_status_active and self.full_status_title != title:
-                for service in services: await self.clear(c.NOTIFICATION_TAG_TIMER, service=service)
-            self.full_status_title = title
-            for service in services: await self.send(completion, service)
-            self.schedule_cleanup()
-            return
-        self.schedule_cleanup()
-
-    def schedule_cleanup(self) -> None:
-        completion_times = [value for value in (self.live_activity_completed_at, self.full_status_completed_at) if value is not None]
-        if not completion_times: return
-        remaining = max(0.0, min((c.TIMER_COMPLETION_MINUTES * 60 - (dt_util.utcnow() - value).total_seconds()) for value in completion_times))
-        if self.live_activity_cleanup_task is not None and not self.live_activity_cleanup_task.done(): return
-        self.live_activity_cleanup_task = self.coordinator.hass.async_create_background_task(
-            self.clear_completed_live_activity(remaining), "home_rules live activity completion"
-        )
-
-    async def clear_completed_live_activity(self, delay: float) -> None:
-        await asyncio.sleep(delay)
-        now = dt_util.utcnow()
-        changed = False
-        if self.live_activity_completed_at is not None and self.live_activity_completed_at + timedelta(minutes=c.TIMER_COMPLETION_MINUTES) <= now:
-            service = self.live_activity_service or self.comfort_service
-            if await self.clear(c.NOTIFICATION_TAG_TIMER, service=service):
-                self.live_activity_active = False; self.live_activity_mode = None; self.live_activity_title = None; self.live_activity_timer = None; self.live_activity_metrics = None; self.live_activity_completed_at = None; changed = True
-        if self.full_status_completed_at is not None and self.full_status_completed_at + timedelta(minutes=c.TIMER_COMPLETION_MINUTES) <= now:
-            for service in self.full_status_services: await self.clear(c.NOTIFICATION_TAG_TIMER, service=service)
-            self.full_status_active = False; self.full_status_title = None; self.full_status_completed_at = None; changed = True
-        if changed: await self.coordinator._save_state()
-        if self.live_activity_completed_at is not None or self.full_status_completed_at is not None: self.schedule_cleanup()
-
-    async def handle_comfort_action(self, action: str) -> None:
-        coordinator = self.coordinator
-        if not self.comfort_prompt_sent and action != c.ACTION_COMFORT_DISMISS: return
-        service = self.comfort_prompt_service or self.comfort_service
-        await self.clear(c.NOTIFICATION_TAG_COMFORT, service=service)
-        if action == c.ACTION_COMFORT_DISMISS: return
-        try:
-            home, _ = coordinator._inputs.build()
-            if home.aircon_mode is not AirconMode.OFF or not home.enabled or not home.cooling_enabled: return
-            if home.someone_home is not True or not home.temperature_available or home.temperature is None or home.temperature < coordinator.parameters.temperature_threshold: return
-            mode = AirconMode.DRY if coordinator.dry_mode_enabled and home.humidity_available and home.humidity is not None and home.humidity >= coordinator.parameters.dry_mode_humidity_cutoff else AirconMode.COOL
-            self.comfort_action_pending = True
-            await coordinator._save_state()
-            coordinator._climate_write_in_progress = True
-            try:
-                await coordinator._call_service(
-                    "climate",
-                    "set_hvac_mode",
-                    {
-                        "entity_id": coordinator._inputs.entity_id(c.CONF_CLIMATE_ENTITY_ID),
-                        "hvac_mode": mode.value,
-                    },
+        if home.aircon_mode not in (AirconMode.OFF, AirconMode.UNKNOWN):
+            run_id = coord.aircon_run_id(coord._aircon_run_started_at or dt_util.utcnow())
+            mode_title = "Drying" if home.aircon_mode is AirconMode.DRY else "Cooling"
+            shade_suffix = f" · {shade_rec}" if shade_rec else ""
+            if coord._session.pending_action is HomeOutput.OFF and coord._session.pending_at > now:
+                when = dt_util.as_local(dt_util.utc_from_timestamp(coord._session.pending_at))
+                candidates.append(
+                    ActivityCandidate(
+                        "aircon",
+                        run_id,
+                        self._payload(
+                            f"{mode_title} · Off pending",
+                            f"Off at {when:%H:%M} if conditions remain",
+                            metrics,
+                            "mdi:timer-sand",
+                            "#FB8C00",
+                            0.85,
+                            chronometer=coord._session.pending_at,
+                        ),
+                    )
                 )
-            finally:
-                coordinator._climate_write_in_progress = False
-            await coordinator._save_state()
-        except (HomeAssistantError, ValueError, ConfigEntryNotReady) as err:
-            self.comfort_action_pending = False
-            await coordinator._save_state()
-            c.LOGGER.warning("Could not apply comfort prompt action: %s", err)
-
-    @staticmethod
-    def temperature_status(home: HomeInput) -> str:
-        return f"{home.temperature:g}°C" if home.temperature_available and home.temperature is not None else "unknown"
-
-    def comfort_status(self, home: HomeInput) -> str:
-        if not home.temperature_available or home.temperature is None: return "Temperature unknown"
-        temperature = home.temperature
-        if temperature <= self.coordinator.parameters.temperature_cool: label = "Cooled"
-        elif temperature <= self.coordinator.parameters.temperature_threshold: label = "Comfortable"
-        else: label = "Warm"
-        return f"{label} {temperature:g}°C"
-
-    @staticmethod
-    def battery_status(home: HomeInput) -> str:
-        return f"{home.battery_soc:g}%" if home.battery_soc is not None else "unknown"
-
-    @staticmethod
-    def battery_glyph(home: HomeInput) -> str:
-        if home.battery_soc is None: return ""
-        return "🪫" if home.battery_soc < 50 else "🔋︎"
-
-    def metrics_text(self, home: HomeInput) -> str:
-        temperature = self.temperature_status(home)
-        battery = self.battery_status(home)
-        glyph = self.battery_glyph(home)
-        return f"{temperature} · {glyph}{battery}" if glyph else f"{temperature} · {battery}"
-
-    def running_activity(
-        self,
-        home: HomeInput,
-        timer: datetime | None,
-        *,
-        shade_status: str = "",
-        shade_active: bool = False,
-    ) -> dict[str, Any]:
-        if shade_active and home.aircon_mode in (AirconMode.OFF, AirconMode.UNKNOWN):
-            return {
-                "title": "Home Comfort",
-                "message": shade_status.removeprefix(" · "),
-                "data": {
-                    "tag": c.NOTIFICATION_TAG_TIMER,
-                    "live_update": True,
-                    "critical_text": self.metrics_text(home),
-                    "notification_icon": "mdi:home-thermometer",
-                    "notification_icon_color": "#F9A825",
-                    "silent": False,
-                    "relevance_score": 0.9,
-                },
-            }
-        mode = "Drying" if home.aircon_mode is AirconMode.DRY else "Cooling"
-        target = home.automatic_target_temperature
-        if target is None: target = self.coordinator.parameters.temperature_cool
-        if timer is not None:
-            message = f"Timer off by {timer:%H:%M}{shade_status}"
-            data: dict[str, Any] = {
-                "chronometer": True,
-                "when": int(timer.timestamp()),
-                "when_relative": False,
-                "actions": [{"action": c.ACTION_TIMER_EXTEND, "title": f"Extend {c.TIMER_EXTENSION_MINUTES} min"}],
-            }
-            icon_color = "#F9A825"
+            elif timer is not None:
+                reached = coord._manual_comfort_reached
+                title = "Home Comfort" if shade_active else (f"{mode_title} · Comfortable" if reached else mode_title)
+                candidates.append(
+                    ActivityCandidate(
+                        "aircon",
+                        run_id,
+                        self._payload(
+                            title,
+                            f"Timer off by {timer:%H:%M}{shade_suffix}",
+                            metrics,
+                            "mdi:home-thermometer" if shade_active else "mdi:air-conditioner",
+                            "#4CAF50" if reached else "#F9A825",
+                            0.9,
+                            chronometer=timer.timestamp(),
+                        ),
+                        alert_key=f"comfort:{run_id}" if reached else None,
+                    )
+                )
+            else:
+                target = home.automatic_target_temperature or coord.parameters.temperature_cool
+                stop = f"Off: {target:g}°" if coord.stop_at_comfort_temperature else "Until"
+                energy = " / solar loss" if coord.power_policy is c.PowerPolicy.SOLAR_ONLY else " / energy policy"
+                colour = "#F9A825" if shade_active else ("#26A69A" if home.aircon_mode is AirconMode.DRY else "#03A9F4")
+                candidates.append(
+                    ActivityCandidate(
+                        "aircon",
+                        run_id,
+                        self._payload(
+                            "Home Comfort" if shade_active else mode_title,
+                            f"{stop}{energy}{shade_suffix}",
+                            metrics,
+                            "mdi:home-thermometer" if shade_active else "mdi:air-conditioner",
+                            colour,
+                            0.8,
+                        ),
+                    )
+                )
         else:
-            stop = f"Off: {target:g}°" if self.coordinator.stop_at_comfort_temperature else "Until"
-            solar = " / solar loss" if self.coordinator.power_policy is c.PowerPolicy.SOLAR_ONLY else " / energy policy"
-            message = f"{stop}{solar}{shade_status}"
-            data = {}
-            icon_color = {"cool": "#03A9F4", "dry": "#26A69A"}.get(home.aircon_mode.value, "#03A9F4")
-        data |= {
+            if coord._session.pending_action in (HomeOutput.COOL, HomeOutput.DRY) and coord._session.pending_at > now:
+                action = coord._session.pending_action
+                when = dt_util.as_local(dt_util.utc_from_timestamp(coord._session.pending_at))
+                candidates.append(
+                    ActivityCandidate(
+                        "pending",
+                        f"pending:{action.value}:{int(coord._session.pending_at)}",
+                        self._payload(
+                            f"{action.value} pending",
+                            f"Starts at {when:%H:%M} if conditions hold",
+                            metrics,
+                            "mdi:timer-sand",
+                            "#FB8C00",
+                            0.85,
+                            chronometer=coord._session.pending_at,
+                        ),
+                    )
+                )
+            if coord._completed_at is not None and coord._completed_run_id and now - coord._completed_at.timestamp() < c.TIMER_COMPLETION_MINUTES * 60:
+                candidates.append(
+                    ActivityCandidate(
+                        "completed",
+                        f"completed:{coord._completed_run_id}",
+                        self._payload("Aircon off", f"{coord._completion_stop_reason} · {self.comfort_band(home)}", metrics, "mdi:power-off", "#607D8B", 0.5),
+                        required_run_id=coord._completed_run_id,
+                    )
+                )
+            if shade_active and shade_episode:
+                candidates.append(ActivityCandidate("shade", shade_episode, self._payload("Home Comfort", str(shade_rec), metrics, "mdi:home-thermometer", "#F9A825", 0.9)))
+            if (
+                coord.warm_arrival_active
+                and home.enabled
+                and home.cooling_enabled
+                and coord.control_mode is c.ControlMode.AUTOMATIC
+                and coord._someone_home()
+                and home.temperature is not None
+                and home.temperature >= coord.parameters.temperature_threshold
+            ):
+                candidates.append(
+                    ActivityCandidate(
+                        "warm_arrival",
+                        f"warm_arrival:{int(coord._warm_arrival_expires_at)}",
+                        self._payload("Warm inside", coord._warm_arrival_reason or "Cooling is waiting under the current policy", metrics, "mdi:thermometer-alert", "#EF6C00", 0.8),
+                    )
+                )
+
+        valid_episodes = {cand.episode for cand in candidates}
+        if shade_episode:
+            valid_episodes.add(shade_episode)
+        return candidates, valid_episodes
+
+    @staticmethod
+    def _select_candidate(candidates: list[ActivityCandidate], state: LiveActivityState | None) -> ActivityCandidate | None:
+        dismissed = set(state.dismissed_episodes) if state is not None else set()
+        for candidate in candidates:
+            if candidate.episode in dismissed:
+                continue
+            if candidate.required_run_id is not None:
+                run_id = candidate.required_run_id
+                if run_id in dismissed or state is None or state.phase not in ("active", "completed"):
+                    continue
+                if (state.kind, state.episode) not in {("aircon", run_id), ("completed", f"completed:{run_id}")}:
+                    continue
+            return candidate
+        return None
+
+    def _retire_or_keep_dismissed(self, service: str, state: LiveActivityState, *, removed: bool) -> None:
+        if state.dismissed_episodes and not removed:
+            state.phase = "dismissed"
+        else:
+            self.live_activity_states.pop(service, None)
+
+    async def _reconcile_clear(self, service: str, token: TokenInfo | None, now: float, *, removed: bool = False) -> None:
+        state = self.live_activity_states.get(service)
+        token_active = token is not None and token.active
+        if state is None and not token_active:
+            return
+        if state is not None and state.phase == "dismissed" and not token_active:
+            if removed or not state.dismissed_episodes:
+                self.live_activity_states.pop(service, None)
+                await self.coordinator._save_state()
+            return
+
+        state = state or LiveActivityState(phase="clearing", started_at=now)
+        if token_active and token is not None:
+            state.token_seen = True
+            state.token_expires_at = token.expires_at
+        elif token is not None:
+            late_start_pending = state.phase in ("starting", "clearing") and state.start_attempts > 0 and not state.token_seen and now - state.started_at < _MAX_CLEAR_AGE_SECONDS
+            if not late_start_pending:
+                self._retire_or_keep_dismissed(service, state, removed=removed)
+                await self.coordinator._save_state()
+                return
+            state.phase = "clearing"
+            self.live_activity_states[service] = state
+            await self.coordinator._save_state()
+            if now - state.started_at < _START_RETRY_SECONDS:
+                self._schedule_timer(f"live-clear:{service}", _START_HANDSHAKE_SECONDS)
+            return
+
+        state.phase = "clearing"
+        self.live_activity_states[service] = state
+        sent = await self.clear(service)
+        self._record_dispatch(service, "clear", state.kind, sent)
+        if sent:
+            state.last_attempted_at = now
+        after = self._token_info(service) if token is not None else None
+        if token is None:
+            if sent:
+                self._retire_or_keep_dismissed(service, state, removed=removed)
+            await self.coordinator._save_state()
+            return
+        if after is not None and not after.active:
+            self._retire_or_keep_dismissed(service, state, removed=removed)
+        elif after is not None and after.active:
+            if removed and now >= after.expires_at:
+                self.live_activity_states.pop(service, None)
+            else:
+                delay = _START_HANDSHAKE_SECONDS if now - state.started_at < _START_RETRY_SECONDS else self._metric_interval()
+                self._schedule_timer(f"live-clear:{service}", delay)
+        await self.coordinator._save_state()
+
+    async def _reconcile_candidate(self, service: str, candidate: ActivityCandidate, token: TokenInfo | None, now: float) -> None:
+        state = self.live_activity_states.get(service)
+        dismissed = list(state.dismissed_episodes) if state is not None else []
+        token_active = token is not None and token.active
+
+        if state is not None and state.phase == "clearing":
+            if token_active and token is not None:
+                state.phase = "active"
+                state.token_seen = True
+                state.token_expires_at = token.expires_at
+                await self.coordinator._save_state()
+            elif token is not None and state.start_attempts > 0 and not state.token_seen and now - state.started_at < _START_RETRY_SECONDS:
+                state.phase = "starting"
+            else:
+                self.live_activity_states.pop(service, None)
+                state = None
+
+        if state is not None and state.phase == "starting":
+            if token_active and token is not None:
+                state.phase = "active"
+                state.token_seen = True
+                state.token_expires_at = token.expires_at
+                await self.coordinator._save_state()
+            elif token is None and now - state.started_at >= _START_HANDSHAKE_SECONDS:
+                state.phase = "active"
+                await self.coordinator._save_state()
+            else:
+                elapsed = now - state.started_at
+                if elapsed >= _START_RETRY_SECONDS and state.start_attempts < _MAX_START_ATTEMPTS:
+                    state.start_attempts += 1
+                    state.started_at = now
+                    await self.coordinator._save_state()
+                    if await self._send_candidate(service, state, candidate, start=True):
+                        state.last_attempted_at = now
+                    await self.coordinator._save_state()
+                if state.start_attempts < _MAX_START_ATTEMPTS or now - state.started_at < _START_HANDSHAKE_SECONDS:
+                    self._schedule_timer(f"live-handshake:{service}", _START_HANDSHAKE_SECONDS)
+                return
+
+        if state is not None and state.phase in ("active", "completed"):
+            if token is not None:
+                if token.active:
+                    state.token_seen = True
+                    state.token_expires_at = token.expires_at
+                else:
+                    # Token expired or missing from Core: fall through to guarded START instead of sending UPDATE.
+                    self.live_activity_states.pop(service, None)
+                    state = None
+                    await self.coordinator._save_state()
+            if state is not None:
+                await self._update_candidate(service, state, candidate, now)
+                return
+
+        if state is not None and state.phase == "dismissed":
+            state = None
+
+        start = not token_active
+        new_state = LiveActivityState(
+            phase="starting" if start else "active",
+            kind=candidate.kind,
+            episode=candidate.episode,
+            started_at=now,
+            start_attempts=1 if start else 0,
+            token_seen=token_active,
+            token_expires_at=token.expires_at if token is not None else 0.0,
+            dismissed_episodes=dismissed,
+        )
+        self.live_activity_states[service] = new_state
+        await self.coordinator._save_state()
+        if await self._send_candidate(service, new_state, candidate, start=start):
+            new_state.last_attempted_at = now
+            if new_state.phase == "starting":
+                self._schedule_timer(f"live-handshake:{service}", _START_HANDSHAKE_SECONDS)
+        else:
+            self._retire_or_keep_dismissed(service, new_state, removed=False)
+        await self.coordinator._save_state()
+
+    async def _update_candidate(self, service: str, state: LiveActivityState, candidate: ActivityCandidate, now: float) -> None:
+        alert_due = candidate.alert_key is not None and candidate.alert_key != state.comfort_alert_attempted
+        discrete_changed = self._without_metrics(candidate.payload) != self._without_metrics(state.attempted_payload)
+        skip_send = (candidate.payload == state.attempted_payload and not alert_due) or (
+            not discrete_changed and not alert_due and now - state.last_attempted_at < self._metric_interval()
+        )
+        if skip_send:
+            if (state.kind, state.episode) != (candidate.kind, candidate.episode):
+                state.kind, state.episode = candidate.kind, candidate.episode
+                await self.coordinator._save_state()
+            return
+        if await self._send_candidate(service, state, candidate, start=False, alert=alert_due):
+            state.last_attempted_at = now
+            await self.coordinator._save_state()
+
+    async def _send_candidate(self, service: str, state: LiveActivityState, candidate: ActivityCandidate, *, start: bool, alert: bool = False) -> bool:
+        alert = alert or (start and candidate.alert_key is not None and candidate.alert_key != state.comfort_alert_attempted)
+        payload = deepcopy(candidate.payload)
+        payload["data"]["silent"] = not (start or alert)
+        sent = await self.send(payload, service)
+        if sent:
+            state.kind = candidate.kind
+            state.episode = candidate.episode
+            state.phase = "starting" if start else ("completed" if candidate.kind == "completed" else "active")
+            state.attempted_payload = deepcopy(candidate.payload)
+            if alert and candidate.alert_key:
+                state.comfort_alert_attempted = candidate.alert_key
+        self._record_dispatch(service, "start" if start else "update", candidate.kind, sent)
+        return sent
+
+    @staticmethod
+    def _without_metrics(payload: dict[str, Any]) -> dict[str, Any]:
+        result = deepcopy(payload)
+        if isinstance(data := result.get("data"), dict):
+            data.pop("critical_text", None)
+        return result
+
+    def _schedule_timer(self, key: str, seconds: float) -> None:
+        self.coordinator.schedule_utc_callback(key, dt_util.utcnow() + timedelta(seconds=seconds), self._reconcile_after_timer)
+
+    def _schedule_sync_deadlines(self) -> None:
+        deadlines = [d for d in (self.coordinator.completion_deadline, self.coordinator.warm_arrival_deadline) if d is not None and d > dt_util.utcnow()]
+        if deadlines:
+            self.coordinator.schedule_utc_callback("live-expiry", min(deadlines), self._reconcile_after_timer)
+        else:
+            self.coordinator.cancel_utc_callback("live-expiry")
+
+    async def _clear_expired_without_climate(self) -> None:
+        now_dt = dt_util.utcnow()
+        now = now_dt.timestamp()
+        completion_expired = self.coordinator.completion_deadline is None or self.coordinator.completion_deadline <= now_dt
+        warm_expired = not self.coordinator.warm_arrival_active
+        for service, state in list(self.live_activity_states.items()):
+            if state.phase == "clearing" or (state.kind == "completed" and completion_expired) or (state.kind == "warm_arrival" and warm_expired):
+                await self._reconcile_clear(service, self._token_info(service), now)
+        self._schedule_sync_deadlines()
+
+    async def _reconcile_after_timer(self) -> None:
+        async with self.coordinator._lock:
+            try:
+                home, timer = self.coordinator._inputs.build()
+            except ConfigEntryNotReady, HomeAssistantError, ValueError:
+                climate = self.coordinator._climate_state()
+                if climate is not None and str(climate.state).lower().strip() == AirconMode.OFF:
+                    home = HomeInput(AirconMode.OFF, False, 0.0, 0.0, False, None, None, False, False, False, False, temperature_available=False, humidity_available=False)
+                    await self.sync_live_activity(home, None)
+                    await self.coordinator._save_state()
+                else:
+                    await self._clear_expired_without_climate()
+                return
+            if home.aircon_mode is AirconMode.UNKNOWN:
+                await self._clear_expired_without_climate()
+                return
+            await self.sync_live_activity(home, timer)
+            await self.coordinator._save_state()
+
+    def _metric_interval(self) -> float:
+        return max(60.0, float(self.coordinator.config_entry.options.get(c.CONF_EVAL_INTERVAL, c.DEFAULT_EVAL_INTERVAL)))
+
+    def _record_dispatch(self, service: str, event: str, kind: str, success: bool) -> None:
+        self._dispatches.appendleft({"time": dt_util.utcnow().isoformat(), "service": service, "event": event, "kind": kind, "outcome": "sent" if success else "failed"})
+
+    def diagnostics(self) -> dict[str, Any]:
+        services = sorted(set(self.live_activity_states) | set(self.configured_services))
+        aliases = {service: f"recipient_{idx + 1}" for idx, service in enumerate(services)}
+        return {
+            "recipients": {
+                aliases[svc]: {
+                    **asdict(st),
+                    "attempted_payload": "**REDACTED**",
+                    "token_active": bool(info.active) if (info := self._token_info(svc)) is not None else None,
+                    "token_expires_at": (info.expires_at or None) if info is not None else (st.token_expires_at or None),
+                }
+                for svc, st in sorted(self.live_activity_states.items())
+            },
+            "dispatches": [{**d, "service": aliases.get(d["service"], "**REDACTED**")} for d in self._dispatches],
+        }
+
+    @staticmethod
+    def metrics_text(home: HomeInput) -> str:
+        temp = f"{home.temperature:g}°C" if home.temperature_available and home.temperature is not None else "unknown"
+        if home.battery_soc is None:
+            return f"{temp} · unknown"
+        glyph = "🪫" if home.battery_soc < 50 else "🔋︎"
+        return f"{temp} · {glyph}{home.battery_soc:g}%"
+
+    def comfort_band(self, home: HomeInput) -> str:
+        if not home.temperature_available or home.temperature is None:
+            return "Temperature unknown"
+        if home.temperature <= self.coordinator.parameters.temperature_cool:
+            return "Cooled"
+        return "Comfortable" if home.temperature <= self.coordinator.parameters.temperature_threshold else "Warm"
+
+    @staticmethod
+    def _payload(title: str, message: str, metrics: str, icon: str, colour: str, relevance: float, *, chronometer: float | None = None) -> dict[str, Any]:
+        data: dict[str, Any] = {
             "tag": c.NOTIFICATION_TAG_TIMER,
             "live_update": True,
-            "critical_text": self.metrics_text(home),
-            "notification_icon": "mdi:home-thermometer" if shade_active else "mdi:air-conditioner",
-            "notification_icon_color": "#F9A825" if shade_active else icon_color,
-            "relevance_score": 0.9 if timer is not None else 0.8,
+            "critical_text": metrics,
+            "notification_icon": icon,
+            "notification_icon_color": colour,
+            "relevance_score": relevance,
         }
-        return {
-            "title": "Home Comfort" if shade_active else mode,
-            "message": message,
-            "data": data,
-        }
-
-    def stopped_activity(self, home: HomeInput) -> dict[str, Any]:
-        return {
-            "title": "Aircon off",
-            "message": f"{self.comfort_status(home)} · Battery {self.battery_status(home)}",
-            "data": {
-                "tag": c.NOTIFICATION_TAG_TIMER,
-                "live_update": True,
-                "critical_text": self.metrics_text(home),
-                "notification_icon": "mdi:power-off",
-                "notification_icon_color": "#607D8B",
-                "silent": True,
-            },
-        }
-
-    async def maybe_prompt_for_comfort(self, home: HomeInput, adjustment: HomeOutput, prompt_service: str | None = None) -> None:
-        eligible = (
-            self.coordinator.control_mode is c.ControlMode.AUTOMATIC
-            and home.enabled
-            and home.cooling_enabled
-            and home.aircon_mode is AirconMode.OFF
-            and home.someone_home is True
-            and home.temperature_available
-            and home.temperature is not None
-            and home.temperature >= self.coordinator.parameters.temperature_threshold
-            and home.now >= self.coordinator._session.reactivate_at
-            and adjustment is HomeOutput.NO_CHANGE
-        )
-        if not eligible:
-            if self.comfort_prompt_sent and await self.clear(c.NOTIFICATION_TAG_COMFORT, service=self.comfort_prompt_service or self.comfort_service):
-                self.comfort_prompt_sent = False; self.comfort_prompt_service = None
-            elif not eligible: self.comfort_prompt_sent = False
-            return
-        if prompt_service is None: return
-        if self.comfort_prompt_sent:
-            if self.comfort_prompt_service == prompt_service: return
-            await self.clear(c.NOTIFICATION_TAG_COMFORT, service=self.comfort_prompt_service or self.comfort_service)
-            self.comfort_prompt_sent = False; self.comfort_prompt_service = None
-        mode = "Dry" if self.coordinator.dry_mode_enabled and home.humidity_available and home.humidity is not None and home.humidity >= self.coordinator.parameters.dry_mode_humidity_cutoff else "Cool"
-        service = prompt_service
-        if not service: return
-        sent = await self.send({
-            "title": "Cool the house?",
-            "message": f"It is {home.temperature:g}°C inside. Home Rules cannot cool under the current energy policy. Run {mode} for one hour?",
-            "data": {
-                "tag": c.NOTIFICATION_TAG_COMFORT,
-                "actions": [
-                    {"action": c.ACTION_COMFORT_COOL, "title": f"Run {mode} for 1 hour"},
-                    {"action": c.ACTION_COMFORT_DISMISS, "title": "Not now"},
-                ],
-            },
-        }, service)
-        if sent: self.comfort_prompt_sent = True; self.comfort_prompt_service = service
-
-    async def sync_pending_action(self) -> None:
-        session = self.coordinator._session
-        action, deadline = session.pending_action, session.pending_at
-        service = self.comfort_service
-        if action is None or deadline <= 0 or not service:
-            if self.pending_action_notification is not None and await self.clear(
-                c.NOTIFICATION_TAG_PENDING,
-                service=self.pending_action_notification_service or service,
-            ):
-                self.pending_action_notification = None
-                self.pending_action_notification_at = 0.0
-                self.pending_action_notification_service = None
-            return
-        action_name = action.value
-        if self.pending_action_notification == action_name and self.pending_action_notification_at == deadline and self.pending_action_notification_service == service: return
-        when = dt_util.as_local(dt_util.utc_from_timestamp(deadline))
-        state = "off" if action is HomeOutput.OFF else action_name.lower()
-        sent = await self.send({
-            "title": f"Aircon {state} pending",
-            "message": f"Home Rules will set the aircon to {state} at {when:%H:%M} if the current conditions remain.  Waiting for the minimum time between on/off changes.",
-            "data": {
-                "tag": c.NOTIFICATION_TAG_PENDING,
-                "silent": self.pending_action_notification is not None,
-                "notification_icon": "mdi:air-conditioner",
-            },
-        }, service)
-        if sent:
-            self.pending_action_notification = action_name
-            self.pending_action_notification_at = deadline
-            self.pending_action_notification_service = service
-
-    async def maybe_notify_target(self, home: HomeInput, adjustment: HomeOutput, params: RuleParameters) -> None:
-        if self.target_notified or home.aircon_mode not in (AirconMode.COOL, AirconMode.DRY): return
-        if self.coordinator.control_mode in (c.ControlMode.DISABLED, c.ControlMode.MONITOR): return
-        if home.auto and not self.coordinator.automatic_target_notifications: return
-        if not home.auto and adjustment is HomeOutput.OFF: return
-        target = (home.automatic_target_temperature if home.automatic_target_temperature is not None else params.temperature_cool) if home.auto else params.temperature_threshold
-        if not home.temperature_available or home.temperature is None: return
-        if not home.auto and home.temperature > target: self.manual_target_armed = True; return
-        if home.temperature > target or (not home.auto and not self.manual_target_armed): return
-        title = "Aircon target reached" if home.auto else "Aircon comfort temperature reached"
-        data = {"title": title, "message": f"Room: {home.temperature:g}°C. Target: {target:g}°C."}
-        if not home.auto: data["message"] += " The manual timer is still running."
-        self.target_notified = await self.send(data)
+        if chronometer is not None:
+            data |= {"chronometer": True, "when": int(chronometer), "when_relative": False}
+        return {"title": title, "message": message, "data": data}

@@ -20,14 +20,14 @@
   - `async_setup_entry` creates `HomeRulesCoordinator`, runs first refresh, stores it in `entry.runtime_data`, and forwards setup for all platforms.
 - **Configuration flow and options** are in `custom_components/home_rules/config_flow.py`:
   - Initial setup is multi-step (`user -> solar -> comfort`).
-  - Options flow owns thresholds, delays, notification service, and aircon timer duration.
+  - Options flow owns thresholds, delays, the direct Live Activity recipient list, and aircon timer duration.
   - Entity validation rejects selecting this integration's own entities and validates power units.
 - **Decision engine split**:
   - `custom_components/home_rules/rules.py` and `shade_rules.py` are pure policy engines with no Home Assistant I/O.
   - `custom_components/home_rules/coordinator.py` orchestrates lifecycle, evaluation, climate events, timers, persistence, and issue creation.
   - `custom_components/home_rules/home_input.py` owns entity reads, availability fallbacks, unit normalization, smoothing, and solar forecast enrichment.
   - `custom_components/home_rules/shade_controller.py` owns solar geometry, cover reconciliation, manual overrides, room-in-use deferral, and shade persistence.
-  - `custom_components/home_rules/notification_controller.py` owns prompts, Live Activities, target notices, mobile actions, and notification persistence.
+  - `custom_components/home_rules/notification_controller.py` owns the single per-recipient Live Activity projector, token recovery, dismissal state, and notification persistence.
 - **Entity model**:
   - All entity descriptions and implementations live in `custom_components/home_rules/entities.py`.
   - Platform files (`sensor.py`, `switch.py`, etc.) are thin re-export shims that delegate setup to `entities.py`.
@@ -41,7 +41,7 @@
 - **No migrations (direct cut-over):** This integration is exclusively for personal use and always assumes direct cut-over.  Do not add or keep config entry, entity registry, or storage migrations, legacy fallbacks, or retired-key cleanup shims.
 - Prefer root-cause refactors over band-aid fixes. Do not patch a single function in isolation when the behavior spans config flow, coordinator, rules, entities, diagnostics, translations, and tests.
 - Review changes holistically across lifecycle paths (startup refresh, poll evaluations, manual evaluate button, timer expiry callbacks, and options reload) before finalizing.
-- Core runtime files intentionally use a compact one-line style (`# fmt: off` + `ruff: noqa: E501,E701,E702` in `config_flow.py`, `coordinator.py`, `entities.py`, `home_input.py`, `notification_controller.py`, and `shade_controller.py`). Preserve this style when editing those files.
+- Keep all Python Ruff-formatted and remove obsolete compatibility or migration shims rather than preserving them.
 - Keep entity display metadata translation-driven:
   - Use `translation_key` in entity descriptions.
   - Do not hardcode names/icons in descriptions; icons come from `icons.json`, strings from `strings.json`/`translations/en.json`.

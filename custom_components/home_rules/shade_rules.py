@@ -43,39 +43,29 @@ class ShadeResult:
 
 
 def shade(params: ShadeInput) -> ShadeResult:
-    """Choose the desired curtain state without changing any devices."""
     if not params.enabled:
         return ShadeResult(ShadePhase.DISABLED, "Automatic shading disabled", None, None)
     if (
         params.sun_above_horizon is None
         or params.sun_rising is None
         or params.sun_azimuth is None
-        or params.sun_elevation is None
-        or not isfinite(params.sun_azimuth)
-        or not isfinite(params.sun_elevation)
+        or (params.sun_elevation is None)
+        or (not isfinite(params.sun_azimuth))
+        or (not isfinite(params.sun_elevation))
     ):
         return ShadeResult(ShadePhase.UNAVAILABLE, "Sun position unavailable", None, None)
     if not params.sun_above_horizon:
         return ShadeResult(ShadePhase.NIGHT, "Sun below horizon; dawn/night automation owns curtains", None, None)
-
     if params.sun_rising:
-        phase = (
-            ShadePhase.MORNING
-            if params.sun_azimuth <= params.morning_azimuth and params.sun_elevation >= params.minimum_morning_elevation
-            else ShadePhase.OPEN
-        )
+        phase = ShadePhase.MORNING if params.sun_azimuth <= params.morning_azimuth and params.sun_elevation >= params.minimum_morning_elevation else ShadePhase.OPEN
     elif params.sun_azimuth > params.afternoon_azimuth:
         phase = ShadePhase.MORNING
     elif params.sun_azimuth <= params.evening_azimuth:
         phase = ShadePhase.EVENING
-    elif (
-        params.afternoon_overlap_started_at is None
-        or params.now - params.afternoon_overlap_started_at < params.overlap_minutes * 60
-    ):
+    elif params.afternoon_overlap_started_at is None or params.now - params.afternoon_overlap_started_at < params.overlap_minutes * 60:
         phase = ShadePhase.AFTERNOON_OVERLAP
     else:
         phase = ShadePhase.AFTERNOON
-
     positions = {
         ShadePhase.OPEN: (None, None, "Sun outside shade arc"),
         ShadePhase.MORNING: (0, None, "Morning sun on verandah glazing"),
