@@ -14,7 +14,7 @@ from .notification_controller import mobile_app_live_activity_support
 
 _POWER_KEYS = {c.CONF_GENERATION_ENTITY_ID, c.CONF_GRID_ENTITY_ID, c.CONF_BATTERY_POWER_ENTITY_ID}
 _OCCUPANCY_DOMAINS = ("zone", "binary_sensor", "person", "device_tracker")
-_ROOM_IN_USE_DOMAINS = ("binary_sensor", "input_boolean")
+_ROOM_IN_USE_DOMAINS = ("binary_sensor", "input_boolean", "media_player")
 _DOMAIN_RULES: dict[str, tuple[tuple[str, ...], str]] = {
     c.CONF_CLIMATE_ENTITY_ID: (("climate",), "invalid_climate_entity"),
     c.CONF_OCCUPANCY_ENTITY_ID: (_OCCUPANCY_DOMAINS, "invalid_occupancy_entity"),

@@ -6,7 +6,7 @@ from functools import partial
 from math import isfinite
 from typing import TYPE_CHECKING, Any
 
-from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.const import STATE_BUFFERING, STATE_ON, STATE_PAUSED, STATE_PLAYING, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.event import async_track_state_change_event
@@ -32,6 +32,9 @@ _ARC_ACTIONS = {ShadePhase.MORNING: "Close the verandah curtain", ShadePhase.AFT
 _VALID_PHASES = {phase.value for phase in ShadePhase}
 _UNAVAILABLE = {STATE_UNKNOWN, STATE_UNAVAILABLE}
 _MOVING = {"opening", "closing"}
+
+
+_ACTIVE_MEDIA_STATES = {STATE_PLAYING, STATE_PAUSED, STATE_BUFFERING}
 
 
 class ShadeController:
@@ -152,7 +155,10 @@ class ShadeController:
         if not (entity_id := self.room_in_use_entity_id):
             return False
         state = self.coordinator.hass.states.get(entity_id)
-        return state is not None and str(state.state).lower() == STATE_ON
+        if state is None:
+            return False
+        raw = str(state.state).lower()
+        return raw in _ACTIVE_MEDIA_STATES if entity_id.startswith("media_player.") else raw == STATE_ON
 
     def cover_position(self, entity_id: str) -> int | None:
         state = self.coordinator.hass.states.get(entity_id)

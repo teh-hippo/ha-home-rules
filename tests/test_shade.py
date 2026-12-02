@@ -115,6 +115,23 @@ async def test_morning_afternoon_overlap_and_room_in_use_binary_sensor(hass, ini
     assert entry.runtime_data._shade.owned_closed_entities == []
 
 
+async def test_media_player_room_in_use_treats_idle_and_unavailable_as_not_in_use(hass, init_integration, virtual_covers) -> None:
+    await virtual_covers("Verandah", "Backyard")
+    hass.states.async_set("sun.sun", "above_horizon", {"azimuth": 80, "elevation": 50, "rising": True})
+    hass.states.async_set("media_player.sun_room", "playing")
+    await init_integration(options=_shade_options(room_in_use_entity_id="media_player.sun_room"))
+    await hass.services.async_call("select", "select_option", {"entity_id": "select.home_rules_control_mode", "option": "automatic"}, blocking=True)
+    await hass.services.async_call("switch", "turn_on", {"entity_id": "switch.home_rules_automatic_sun_shading"}, blocking=True)
+    assert hass.states.get("sensor.home_rules_shade_phase").state == "deferred"
+    assert hass.states.get("cover.verandah").attributes["current_position"] == 100
+
+    # Sonos Beam resting state ("idle") allows closing.
+    hass.states.async_set("media_player.sun_room", "idle")
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.home_rules_shade_phase").state == "morning"
+    assert hass.states.get("cover.verandah").attributes["current_position"] == 0
+
+
 async def test_restart_with_room_in_use_does_not_latch_false_manual_override(hass, init_integration, virtual_covers) -> None:
     await virtual_covers("Verandah", "Backyard")
     _set_shade_states(hass, azimuth=300, rising=False, room_in_use="on")

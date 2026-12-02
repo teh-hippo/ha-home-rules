@@ -137,11 +137,13 @@ async def test_validate_entities_resolves_uuids_and_rejects_own_entities(hass: H
     assert _validate_entities(hass, {CONF_SHADE_ROOM_IN_USE_ENTITY_ID: "light.lamp"}, [CONF_SHADE_ROOM_IN_USE_ENTITY_ID]) == {"base": "invalid_shade_entity"}
     assert _validate_entities(hass, {CONF_TEMPERATURE_ENTITY_ID: "light.lamp"}, [CONF_TEMPERATURE_ENTITY_ID]) == {"base": "invalid_sensor_entity"}
 
-    # binary_sensor and input_boolean are accepted for room_in_use and occupancy.
+    # binary_sensor, input_boolean, and media_player are accepted for room_in_use.
     hass.states.async_set("binary_sensor.sun_room_in_use", "off")
     hass.states.async_set("input_boolean.guest_mode", "off")
+    hass.states.async_set("media_player.sun_room", "idle")
     assert _validate_entities(hass, {CONF_SHADE_ROOM_IN_USE_ENTITY_ID: "binary_sensor.sun_room_in_use"}, [CONF_SHADE_ROOM_IN_USE_ENTITY_ID]) == {}
     assert _validate_entities(hass, {CONF_SHADE_ROOM_IN_USE_ENTITY_ID: "input_boolean.guest_mode"}, [CONF_SHADE_ROOM_IN_USE_ENTITY_ID]) == {}
+    assert _validate_entities(hass, {CONF_SHADE_ROOM_IN_USE_ENTITY_ID: "media_player.sun_room"}, [CONF_SHADE_ROOM_IN_USE_ENTITY_ID]) == {}
     assert _validate_entities(hass, {CONF_OCCUPANCY_ENTITY_ID: "binary_sensor.sun_room_in_use"}, [CONF_OCCUPANCY_ENTITY_ID]) == {}
 
 
