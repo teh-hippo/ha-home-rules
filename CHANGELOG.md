@@ -1,6 +1,14 @@
 # CHANGELOG
 
 
+## v6.1.0 (2026-12-02)
+
+### Features
+
+- Prompt via Live Activity when warm and cooling is blocked
+  ([`bf38e20`](https://github.com/teh-hippo/ha-home-rules/commit/bf38e20451f129236e1e40a3d5ca426645ed5a5f))
+
+
 ## v6.0.2 (2026-12-02)
 
 ### Bug Fixes

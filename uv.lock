@@ -996,7 +996,7 @@ wheels = [
 
 [[package]]
 name = "ha-home-rules"
-version = "6.0.2"
+version = "6.1.0"
 source = { virtual = "." }
 
 [package.dev-dependencies]
