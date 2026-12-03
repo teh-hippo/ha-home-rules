@@ -1,6 +1,14 @@
 # CHANGELOG
 
 
+## v6.3.0 (2026-12-03)
+
+### Features
+
+- Use light-based curtain hold
+  ([`69b887b`](https://github.com/teh-hippo/ha-home-rules/commit/69b887bf50e75e2963bcffaa142de18f081f3ca6))
+
+
 ## v6.2.0 (2026-12-02)
 
 ### Features
