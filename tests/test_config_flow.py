@@ -131,19 +131,21 @@ async def test_validate_entities_resolves_uuids_and_rejects_own_entities(hass: H
         "base": "invalid_entity_selection"
     }
 
-    hass.states.async_set("light.lamp", "on")
-    assert _validate_entities(hass, {CONF_CLIMATE_ENTITY_ID: "light.lamp"}, [CONF_CLIMATE_ENTITY_ID]) == {"base": "invalid_climate_entity"}
-    assert _validate_entities(hass, {CONF_OCCUPANCY_ENTITY_ID: "light.lamp"}, [CONF_OCCUPANCY_ENTITY_ID]) == {"base": "invalid_occupancy_entity"}
-    assert _validate_entities(hass, {CONF_SHADE_ROOM_IN_USE_ENTITY_ID: "light.lamp"}, [CONF_SHADE_ROOM_IN_USE_ENTITY_ID]) == {"base": "invalid_shade_entity"}
-    assert _validate_entities(hass, {CONF_TEMPERATURE_ENTITY_ID: "light.lamp"}, [CONF_TEMPERATURE_ENTITY_ID]) == {"base": "invalid_sensor_entity"}
+    hass.states.async_set("switch.lamp", "on")
+    assert _validate_entities(hass, {CONF_CLIMATE_ENTITY_ID: "switch.lamp"}, [CONF_CLIMATE_ENTITY_ID]) == {"base": "invalid_climate_entity"}
+    assert _validate_entities(hass, {CONF_OCCUPANCY_ENTITY_ID: "switch.lamp"}, [CONF_OCCUPANCY_ENTITY_ID]) == {"base": "invalid_occupancy_entity"}
+    assert _validate_entities(hass, {CONF_SHADE_ROOM_IN_USE_ENTITY_ID: "switch.lamp"}, [CONF_SHADE_ROOM_IN_USE_ENTITY_ID]) == {"base": "invalid_shade_entity"}
+    assert _validate_entities(hass, {CONF_TEMPERATURE_ENTITY_ID: "switch.lamp"}, [CONF_TEMPERATURE_ENTITY_ID]) == {"base": "invalid_sensor_entity"}
 
-    # binary_sensor, input_boolean, and media_player are accepted for room_in_use.
+    # Only a light is accepted for the shade hold.
+    hass.states.async_set("light.dream_tv", "off")
     hass.states.async_set("binary_sensor.sun_room_in_use", "off")
     hass.states.async_set("input_boolean.guest_mode", "off")
     hass.states.async_set("media_player.sun_room", "idle")
-    assert _validate_entities(hass, {CONF_SHADE_ROOM_IN_USE_ENTITY_ID: "binary_sensor.sun_room_in_use"}, [CONF_SHADE_ROOM_IN_USE_ENTITY_ID]) == {}
-    assert _validate_entities(hass, {CONF_SHADE_ROOM_IN_USE_ENTITY_ID: "input_boolean.guest_mode"}, [CONF_SHADE_ROOM_IN_USE_ENTITY_ID]) == {}
-    assert _validate_entities(hass, {CONF_SHADE_ROOM_IN_USE_ENTITY_ID: "media_player.sun_room"}, [CONF_SHADE_ROOM_IN_USE_ENTITY_ID]) == {}
+    assert _validate_entities(hass, {CONF_SHADE_ROOM_IN_USE_ENTITY_ID: "light.dream_tv"}, [CONF_SHADE_ROOM_IN_USE_ENTITY_ID]) == {}
+    assert _validate_entities(hass, {CONF_SHADE_ROOM_IN_USE_ENTITY_ID: "binary_sensor.sun_room_in_use"}, [CONF_SHADE_ROOM_IN_USE_ENTITY_ID]) == {"base": "invalid_shade_entity"}
+    assert _validate_entities(hass, {CONF_SHADE_ROOM_IN_USE_ENTITY_ID: "input_boolean.guest_mode"}, [CONF_SHADE_ROOM_IN_USE_ENTITY_ID]) == {"base": "invalid_shade_entity"}
+    assert _validate_entities(hass, {CONF_SHADE_ROOM_IN_USE_ENTITY_ID: "media_player.sun_room"}, [CONF_SHADE_ROOM_IN_USE_ENTITY_ID]) == {"base": "invalid_shade_entity"}
     assert _validate_entities(hass, {CONF_OCCUPANCY_ENTITY_ID: "binary_sensor.sun_room_in_use"}, [CONF_OCCUPANCY_ENTITY_ID]) == {}
 
 
@@ -191,7 +193,7 @@ async def test_options_flow_updates_values_shade_section_and_drops_stale_keys(ha
     hass.states.async_set("binary_sensor.home_occupied", "on")
     hass.states.async_set("cover.verandah", "open")
     hass.states.async_set("cover.backyard", "open")
-    hass.states.async_set("binary_sensor.sun_room_in_use", "off")
+    hass.states.async_set("light.dream_tv", "off")
     hass.config_entries.async_update_entry(mock_entry, options={"temperature_threshold": 24.0, "humidity_threshold": 65.0})
 
     result = await hass.config_entries.options.async_init(mock_entry.entry_id)
@@ -205,12 +207,12 @@ async def test_options_flow_updates_values_shade_section_and_drops_stale_keys(ha
         CONF_SHADE_SECTION: {
             CONF_SHADE_MORNING_COVER_ENTITY_ID: "cover.verandah",
             CONF_SHADE_AFTERNOON_COVER_ENTITY_ID: "cover.backyard",
-            CONF_SHADE_ROOM_IN_USE_ENTITY_ID: "binary_sensor.sun_room_in_use",
+            CONF_SHADE_ROOM_IN_USE_ENTITY_ID: "light.dream_tv",
         },
     }
     result = await hass.config_entries.options.async_configure(result["flow_id"], user_input)
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"][CONF_SHADE_ROOM_IN_USE_ENTITY_ID] == "binary_sensor.sun_room_in_use"
+    assert result["data"][CONF_SHADE_ROOM_IN_USE_ENTITY_ID] == "light.dream_tv"
     assert CONF_SHADE_SECTION not in result["data"]
     assert "temperature_threshold" not in result["data"]
     assert "humidity_threshold" not in result["data"]

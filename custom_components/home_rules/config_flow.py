@@ -14,13 +14,13 @@ from .notification_controller import mobile_app_live_activity_support
 
 _POWER_KEYS = {c.CONF_GENERATION_ENTITY_ID, c.CONF_GRID_ENTITY_ID, c.CONF_BATTERY_POWER_ENTITY_ID}
 _OCCUPANCY_DOMAINS = ("zone", "binary_sensor", "person", "device_tracker")
-_ROOM_IN_USE_DOMAINS = ("binary_sensor", "input_boolean", "media_player")
+_SHADE_HOLD_DOMAINS = ("light",)
 _DOMAIN_RULES: dict[str, tuple[tuple[str, ...], str]] = {
     c.CONF_CLIMATE_ENTITY_ID: (("climate",), "invalid_climate_entity"),
     c.CONF_OCCUPANCY_ENTITY_ID: (_OCCUPANCY_DOMAINS, "invalid_occupancy_entity"),
     c.CONF_SHADE_MORNING_COVER_ENTITY_ID: (("cover",), "invalid_shade_entity"),
     c.CONF_SHADE_AFTERNOON_COVER_ENTITY_ID: (("cover",), "invalid_shade_entity"),
-    c.CONF_SHADE_ROOM_IN_USE_ENTITY_ID: (_ROOM_IN_USE_DOMAINS, "invalid_shade_entity"),
+    c.CONF_SHADE_ROOM_IN_USE_ENTITY_ID: (_SHADE_HOLD_DOMAINS, "invalid_shade_entity"),
 }
 _FORECAST_SELECTOR = selector.ConfigEntrySelector(selector.ConfigEntrySelectorConfig(integration="forecast_solar"))
 
@@ -55,7 +55,7 @@ _ENTITY_SPECS: dict[str, tuple[str | list[str], str | None]] = {
     c.CONF_OCCUPANCY_ENTITY_ID: (list(_OCCUPANCY_DOMAINS), None),
     c.CONF_SHADE_MORNING_COVER_ENTITY_ID: ("cover", None),
     c.CONF_SHADE_AFTERNOON_COVER_ENTITY_ID: ("cover", None),
-    c.CONF_SHADE_ROOM_IN_USE_ENTITY_ID: (list(_ROOM_IN_USE_DOMAINS), None),
+    c.CONF_SHADE_ROOM_IN_USE_ENTITY_ID: (list(_SHADE_HOLD_DOMAINS), None),
 }
 _NUMBER_FIELDS = (
     (c.CONF_AIRCON_TIMER_DURATION, c.DEFAULT_AIRCON_TIMER_DURATION, _num_sel(1, 180, 1, "min")),

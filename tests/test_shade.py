@@ -1,4 +1,4 @@
-"""Solar shading rules, Matter bounce, binary_sensor room-in-use, and restore tests."""
+"""Solar shading rules, Matter bounce, hold light, and restore tests."""
 
 from __future__ import annotations
 
@@ -63,37 +63,45 @@ def _shade_options(**overrides: str) -> dict:
     return {
         CONF_SHADE_MORNING_COVER_ENTITY_ID: "cover.verandah",
         CONF_SHADE_AFTERNOON_COVER_ENTITY_ID: "cover.backyard",
-        CONF_SHADE_ROOM_IN_USE_ENTITY_ID: "binary_sensor.sun_room_in_use",
+        CONF_SHADE_ROOM_IN_USE_ENTITY_ID: "light.dream_tv",
         **overrides,
     }
 
 
-def _set_shade_states(hass, *, azimuth: float = 80, rising: bool = True, room_in_use: str = "off") -> None:
+def _set_shade_states(hass, *, azimuth: float = 80, rising: bool = True, shade_hold: str = "off") -> None:
     hass.states.async_set("sun.sun", "above_horizon", {"azimuth": azimuth, "elevation": 50, "rising": rising})
     hass.states.async_set("cover.verandah", "open", {"current_position": 100, "friendly_name": "Verandah"})
     hass.states.async_set("cover.backyard", "open", {"current_position": 100, "friendly_name": "Backyard"})
-    hass.states.async_set("binary_sensor.sun_room_in_use", room_in_use)
+    hass.states.async_set("light.dream_tv", shade_hold)
 
 
-async def test_morning_afternoon_overlap_and_room_in_use_binary_sensor(hass, init_integration, virtual_covers, freezer) -> None:
+async def test_morning_afternoon_overlap_and_shade_hold_light(hass, init_integration, virtual_covers, freezer) -> None:
     from custom_components.home_rules.const import ControlMode
 
     await virtual_covers("Verandah", "Backyard")
-    _set_shade_states(hass, azimuth=80, rising=True, room_in_use="on")
+    _set_shade_states(hass, azimuth=80, rising=True, shade_hold="on")
     entry = await init_integration(options=_shade_options())
     await hass.services.async_call("select", "select_option", {"entity_id": "select.home_rules_control_mode", "option": ControlMode.AUTOMATIC.value}, blocking=True)
     await hass.services.async_call("switch", "turn_on", {"entity_id": "switch.home_rules_automatic_sun_shading"}, blocking=True)
 
-    # binary_sensor=on defers closing, without latching manual override.
+    # An active Dream TV light defers closing without latching manual override.
     assert hass.states.get("sensor.home_rules_shade_phase").state == "deferred"
     assert hass.states.get("cover.verandah").attributes["current_position"] == 100
 
-    # Turning off (or unavailable) allows closing immediately.
-    hass.states.async_set("binary_sensor.sun_room_in_use", STATE_UNAVAILABLE)
+    # Only a confirmed off state allows closing immediately.
+    hass.states.async_set("light.dream_tv", "off")
     await hass.async_block_till_done()
     assert hass.states.get("sensor.home_rules_shade_phase").state == "morning"
     assert hass.states.get("cover.verandah").attributes["current_position"] == 0
     assert hass.states.get("cover.backyard").attributes["current_position"] == 100
+
+    # Turning the TV light on later does not undo a curtain Home Rules already closed.
+    hass.states.async_set("light.dream_tv", "on")
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.home_rules_shade_phase").state == "deferred"
+    assert hass.states.get("cover.verandah").attributes["current_position"] == 0
+    hass.states.async_set("light.dream_tv", "off")
+    await hass.async_block_till_done()
 
     # Afternoon overlap closes both, then after overlap_minutes opens verandah.
     hass.states.async_set("sun.sun", "above_horizon", {"azimuth": 315, "elevation": 40, "rising": False})
@@ -115,24 +123,23 @@ async def test_morning_afternoon_overlap_and_room_in_use_binary_sensor(hass, ini
     assert entry.runtime_data._shade.owned_closed_entities == []
 
 
-async def test_media_player_room_in_use_treats_idle_and_unavailable_as_not_in_use(hass, init_integration, virtual_covers) -> None:
+async def test_unavailable_shade_hold_light_defers_closing(hass, init_integration, virtual_covers) -> None:
     await virtual_covers("Verandah", "Backyard")
     hass.states.async_set("sun.sun", "above_horizon", {"azimuth": 80, "elevation": 50, "rising": True})
-    hass.states.async_set("media_player.sun_room", "playing")
-    await init_integration(options=_shade_options(room_in_use_entity_id="media_player.sun_room"))
+    hass.states.async_set("light.dream_tv", STATE_UNAVAILABLE)
+    await init_integration(options=_shade_options())
     await hass.services.async_call("select", "select_option", {"entity_id": "select.home_rules_control_mode", "option": "automatic"}, blocking=True)
     await hass.services.async_call("switch", "turn_on", {"entity_id": "switch.home_rules_automatic_sun_shading"}, blocking=True)
     assert hass.states.get("sensor.home_rules_shade_phase").state == "deferred"
     assert hass.states.get("cover.verandah").attributes["current_position"] == 100
 
-    # Sonos Beam resting state ("idle") allows closing.
-    hass.states.async_set("media_player.sun_room", "idle")
+    hass.states.async_set("light.dream_tv", "off")
     await hass.async_block_till_done()
     assert hass.states.get("sensor.home_rules_shade_phase").state == "morning"
     assert hass.states.get("cover.verandah").attributes["current_position"] == 0
 
 
-async def test_evening_restore_prompt_waits_for_room_idle_and_resets_timer_on_reactivation(hass, init_integration, register_mobile_app, freezer) -> None:
+async def test_evening_restore_prompt_waits_for_hold_light_off_and_resets_timer_on_reactivation(hass, init_integration, register_mobile_app, freezer) -> None:
     from custom_components.home_rules.const import CONF_FULL_STATUS_NOTIFICATION_SERVICES
 
     register_mobile_app("mobile_app_test")
@@ -141,14 +148,14 @@ async def test_evening_restore_prompt_waits_for_room_idle_and_resets_timer_on_re
     hass.states.async_set("sun.sun", "above_horizon", {"azimuth": 300, "elevation": 40, "rising": False})
     hass.states.async_set("cover.verandah", "open", {"current_position": 100, "friendly_name": "Verandah"})
     hass.states.async_set("cover.backyard", "closed", {"current_position": 0, "friendly_name": "Backyard"})
-    hass.states.async_set("media_player.sun_room", "playing")
-    entry = await init_integration(options=_shade_options(room_in_use_entity_id="media_player.sun_room") | {CONF_FULL_STATUS_NOTIFICATION_SERVICES: ["notify.mobile_app_test"]})
+    hass.states.async_set("light.dream_tv", "on")
+    entry = await init_integration(options=_shade_options() | {CONF_FULL_STATUS_NOTIFICATION_SERVICES: ["notify.mobile_app_test"]})
     await hass.services.async_call("select", "select_option", {"entity_id": "select.home_rules_control_mode", "option": "automatic"}, blocking=True)
     await hass.services.async_call("switch", "turn_on", {"entity_id": "switch.home_rules_automatic_sun_shading"}, blocking=True)
     notify_calls.clear()
     cover_calls.clear()
 
-    # Cross into evening while Sonos is playing: no open, no prompt, timer not started yet.
+    # Cross into evening while the hold light is on: no open, no prompt, timer not started yet.
     hass.states.async_set("sun.sun", "above_horizon", {"azimuth": 250, "elevation": 15, "rising": False})
     await hass.async_block_till_done()
     assert not cover_calls
@@ -156,35 +163,35 @@ async def test_evening_restore_prompt_waits_for_room_idle_and_resets_timer_on_re
     assert entry.runtime_data._shade.recommendation() is None
     assert entry.runtime_data._shade.restore_prompt_expires_at == 0.0
 
-    # Even 20 minutes later while still playing, prompt stays armed (not expired).
+    # Even 20 minutes later while still on, prompt stays armed (not expired).
     freezer.tick(timedelta(minutes=20))
     await hass.services.async_call("home_rules", "apply_shade", blocking=True)
     assert entry.runtime_data._shade.recommendation() is None
     assert entry.runtime_data._shade.restore_prompt_transition is not None
 
-    # Sonos becomes idle -> starts a fresh 15-minute prompt to open Backyard (never opens automatically).
-    hass.states.async_set("media_player.sun_room", "idle")
+    # Hold light turns off -> starts a fresh 15-minute prompt to open Backyard (never opens automatically).
+    hass.states.async_set("light.dream_tv", "off")
     await hass.async_block_till_done()
     assert not cover_calls
     assert entry.runtime_data._shade.recommendation() == "Recommend: Open Backyard"
     assert any("Recommend: Open Backyard" in call.data.get("message", "") for call in notify_calls)
     first_expiry = entry.runtime_data._shade.restore_prompt_expires_at
 
-    # 10 minutes into the prompt, Sonos starts playing again -> prompt suppressed and timer resets.
+    # 10 minutes into the prompt, hold light turns on -> prompt suppressed and timer resets.
     freezer.tick(timedelta(minutes=10))
-    hass.states.async_set("media_player.sun_room", "playing")
+    hass.states.async_set("light.dream_tv", "on")
     await hass.async_block_till_done()
     assert entry.runtime_data._shade.recommendation() is None
     assert entry.runtime_data._shade.restore_prompt_expires_at == 0.0
 
-    # 10 minutes later Sonos goes idle again -> gets a brand-new 15-minute timer past first_expiry.
+    # 10 minutes later the hold light turns off -> gets a brand-new 15-minute timer past first_expiry.
     freezer.tick(timedelta(minutes=10))
-    hass.states.async_set("media_player.sun_room", "idle")
+    hass.states.async_set("light.dream_tv", "off")
     await hass.async_block_till_done()
     assert entry.runtime_data._shade.recommendation() == "Recommend: Open Backyard"
     assert entry.runtime_data._shade.restore_prompt_expires_at > first_expiry + 600
 
-    # After 15 continuous idle minutes, prompt expires cleanly.
+    # After 15 continuous minutes off, prompt expires cleanly.
     freezer.tick(timedelta(minutes=15))
     async_fire_time_changed_exact(hass, dt_util.utcnow())
     await hass.async_block_till_done()
@@ -192,27 +199,27 @@ async def test_evening_restore_prompt_waits_for_room_idle_and_resets_timer_on_re
     assert entry.runtime_data._shade.restore_prompt_transition is None
 
 
-async def test_restart_with_room_in_use_does_not_latch_false_manual_override(hass, init_integration, virtual_covers) -> None:
+async def test_restart_with_hold_light_does_not_latch_false_manual_override(hass, init_integration, virtual_covers) -> None:
     await virtual_covers("Verandah", "Backyard")
-    _set_shade_states(hass, azimuth=300, rising=False, room_in_use="on")
+    _set_shade_states(hass, azimuth=300, rising=False, shade_hold="on")
     entry = await init_integration(options=_shade_options())
     await hass.services.async_call("select", "select_option", {"entity_id": "select.home_rules_control_mode", "option": "automatic"}, blocking=True)
     await hass.services.async_call("switch", "turn_on", {"entity_id": "switch.home_rules_automatic_sun_shading"}, blocking=True)
     assert hass.states.get("sensor.home_rules_shade_phase").state == "deferred"
 
-    # Reload with room still in use and curtain open -> stays deferred, NEVER latches manual.
+    # Reload with the hold light on and curtain open -> stays deferred, NEVER latches manual.
     assert await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
     assert hass.states.get("sensor.home_rules_shade_phase").state == "deferred"
 
-    hass.states.async_set("binary_sensor.sun_room_in_use", "off")
+    hass.states.async_set("light.dream_tv", "off")
     await hass.async_block_till_done()
     assert hass.states.get("cover.backyard").attributes["current_position"] == 0
 
 
 async def test_matter_cover_bounce_ignored_while_external_command_and_stationary_move_latch_manual(hass, init_integration) -> None:
     calls = async_mock_service(hass, "cover", "set_cover_position")
-    _set_shade_states(hass, azimuth=80, rising=True, room_in_use="off")
+    _set_shade_states(hass, azimuth=80, rising=True, shade_hold="off")
     entry = await init_integration(options=_shade_options())
     await hass.services.async_call("select", "select_option", {"entity_id": "select.home_rules_control_mode", "option": "automatic"}, blocking=True)
     await hass.services.async_call("switch", "turn_on", {"entity_id": "switch.home_rules_automatic_sun_shading"}, blocking=True)
@@ -240,7 +247,7 @@ async def test_matter_cover_bounce_ignored_while_external_command_and_stationary
 
 async def test_matter_cover_settled_hardware_reversal_latches_manual_override(hass, init_integration, freezer) -> None:
     calls = async_mock_service(hass, "cover", "set_cover_position")
-    _set_shade_states(hass, azimuth=80, rising=True, room_in_use="off")
+    _set_shade_states(hass, azimuth=80, rising=True, shade_hold="off")
     entry = await init_integration(options=_shade_options())
     await hass.services.async_call("select", "select_option", {"entity_id": "select.home_rules_control_mode", "option": "automatic"}, blocking=True)
     await hass.services.async_call("switch", "turn_on", {"entity_id": "switch.home_rules_automatic_sun_shading"}, blocking=True)
@@ -264,7 +271,7 @@ async def test_apply_shade_works_when_climate_unavailable_and_raises_on_cover_er
         raise HomeAssistantError("cover offline")
 
     hass.services.async_register("cover", "set_cover_position", _fail)
-    _set_shade_states(hass, azimuth=80, rising=True, room_in_use="off")
+    _set_shade_states(hass, azimuth=80, rising=True, shade_hold="off")
     await init_integration(options=_shade_options())
     await hass.services.async_call("select", "select_option", {"entity_id": "select.home_rules_control_mode", "option": "automatic"}, blocking=True)
     hass.states.async_set("climate.test", STATE_UNAVAILABLE)
@@ -280,7 +287,7 @@ async def test_evening_restore_manual_block_and_arc_edit_baseline_reset(hass, in
     cover_calls = async_mock_service(hass, "cover", "set_cover_position")
     notify_calls = async_mock_service(hass, "notify", "mobile_app_test")
     register_mobile_app("mobile_app_test")
-    _set_shade_states(hass, azimuth=300, rising=False, room_in_use="off")
+    _set_shade_states(hass, azimuth=300, rising=False, shade_hold="off")
     # Backyard was closed manually (not by Home Rules).
     hass.states.async_set("cover.backyard", "closed", {"current_position": 0, "friendly_name": "Backyard"})
     entry = await init_integration(options=_shade_options() | {CONF_FULL_STATUS_NOTIFICATION_SERVICES: ["notify.mobile_app_test"]})

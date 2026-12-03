@@ -6,7 +6,7 @@ from functools import partial
 from math import isfinite
 from typing import TYPE_CHECKING, Any
 
-from homeassistant.const import STATE_BUFFERING, STATE_ON, STATE_PAUSED, STATE_PLAYING, STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.const import STATE_OFF, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.event import async_track_state_change_event
@@ -32,9 +32,6 @@ _ARC_ACTIONS = {ShadePhase.MORNING: "Close the verandah curtain", ShadePhase.AFT
 _VALID_PHASES = {phase.value for phase in ShadePhase}
 _UNAVAILABLE = {STATE_UNKNOWN, STATE_UNAVAILABLE}
 _MOVING = {"opening", "closing"}
-
-
-_ACTIVE_MEDIA_STATES = {STATE_PLAYING, STATE_PAUSED, STATE_BUFFERING}
 
 
 class ShadeController:
@@ -75,7 +72,7 @@ class ShadeController:
         return self._opt(c.CONF_SHADE_AFTERNOON_COVER_ENTITY_ID)
 
     @property
-    def room_in_use_entity_id(self) -> str:
+    def shade_hold_entity_id(self) -> str:
         return self._opt(c.CONF_SHADE_ROOM_IN_USE_ENTITY_ID)
 
     @property
@@ -138,7 +135,7 @@ class ShadeController:
 
     def subscribe(self) -> None:
         if self.morning_cover_entity_id and self.afternoon_cover_entity_id:
-            entities = [eid for eid in (c.SUN_ENTITY_ID, self.morning_cover_entity_id, self.afternoon_cover_entity_id, self.room_in_use_entity_id) if eid]
+            entities = [eid for eid in (c.SUN_ENTITY_ID, self.morning_cover_entity_id, self.afternoon_cover_entity_id, self.shade_hold_entity_id) if eid]
             self._unsub = async_track_state_change_event(self.coordinator.hass, list(dict.fromkeys(entities)), self.handle_change)
         self._schedule_evening_boundary()
         self._schedule_prompt_expiry()
@@ -151,14 +148,11 @@ class ShadeController:
         self.coordinator.cancel_utc_callback("shade-prompt")
         self._scheduled_evening_at = self._scheduled_prompt_at = None
 
-    def room_in_use(self) -> bool:
-        if not (entity_id := self.room_in_use_entity_id):
+    def shade_hold_active(self) -> bool:
+        if not (entity_id := self.shade_hold_entity_id):
             return False
         state = self.coordinator.hass.states.get(entity_id)
-        if state is None:
-            return False
-        raw = str(state.state).lower()
-        return raw in _ACTIVE_MEDIA_STATES if entity_id.startswith("media_player.") else raw == STATE_ON
+        return state is None or str(state.state).lower() != STATE_OFF
 
     def cover_position(self, entity_id: str) -> int | None:
         state = self.coordinator.hass.states.get(entity_id)
@@ -260,7 +254,7 @@ class ShadeController:
             el = float(raw) if sun is not None and isinstance(raw := sun.attributes.get("elevation"), (int, float)) else None
             enabled = self.coordinator.automatic_sun_shading and self.coordinator.control_mode is not c.ControlMode.DISABLED
             daylight = None if sun is None else sun.state == "above_horizon"
-            room_in_use = self.room_in_use()
+            shade_hold_active = self.shade_hold_active()
             result = shade(self._shade_input(daylight, rising, az, el, enabled))
             pure_result = result
             if self.manual_override_phase != result.phase.value:
@@ -272,14 +266,14 @@ class ShadeController:
                 self.overlap_started_at = None
             self.recommended_result = result
             has_targets = result.morning_position is not None or result.afternoon_position is not None
-            result, transition = self._evening_transition_result(result, room_in_use, enabled)
-            self._refresh_restore_prompt(pure_result.phase, room_in_use)
+            result, transition = self._evening_transition_result(result, shade_hold_active, enabled)
+            self._refresh_restore_prompt(pure_result.phase, shade_hold_active)
             if self.manual_override_phase == result.phase.value:
                 result = ShadeResult(ShadePhase.MANUAL, "Manual curtain choice retained", None, None)
-            elif room_in_use and has_targets:
-                result = ShadeResult(ShadePhase.DEFERRED, f"{result.reason}; room is in use", None, None)
+            elif shade_hold_active and has_targets:
+                result = ShadeResult(ShadePhase.DEFERRED, f"{result.reason}; shade hold light is on", None, None)
             elif self.restore_prompt_transition:
-                msg = "Evening curtain restore deferred; room is in use" if room_in_use else "Evening curtain restore requires attention"
+                msg = "Evening curtain restore deferred; shade hold light is on" if shade_hold_active else "Evening curtain restore requires attention"
                 result = ShadeResult(ShadePhase.DEFERRED, msg, result.morning_position, result.afternoon_position)
 
         self.last_result = result
@@ -298,7 +292,7 @@ class ShadeController:
         self._recent.appendleft({"time": dt_util.utcnow().isoformat(), "trigger": trigger, "phase": result.phase.value, "reason": result.reason})
         return result
 
-    def _evening_transition_result(self, result: ShadeResult, room_in_use: bool, enabled: bool) -> tuple[ShadeResult, str | None]:
+    def _evening_transition_result(self, result: ShadeResult, shade_hold_active: bool, enabled: bool) -> tuple[ShadeResult, str | None]:
         now = dt_util.now()
         transition = f"{now.date().isoformat()}:evening"
         prev_day = dt_util.as_local(dt_util.utc_from_timestamp(self.observed_phase_at)).date() if self.observed_phase_at else None
@@ -320,13 +314,13 @@ class ShadeController:
                 owned.append(eid)
             elif (pos := self.cover_position(eid)) is not None and pos < 1:
                 (owned if eid in self.owned_closed_covers else manual).append(eid)
-        blocked = sorted(set(manual + owned if room_in_use else manual))
+        blocked = sorted(set(manual + owned if shade_hold_active else manual))
         if blocked:
             self.restore_prompt_transition, self.restore_prompt_covers = transition, blocked
-            self.restore_prompt_expires_at = 0.0 if room_in_use else now_ts + c.SHADE_RESTORE_PROMPT_MINUTES * 60
+            self.restore_prompt_expires_at = 0.0 if shade_hold_active else now_ts + c.SHADE_RESTORE_PROMPT_MINUTES * 60
         else:
             self._clear_restore_prompt()
-        targets = [] if room_in_use else owned
+        targets = [] if shade_hold_active else owned
         morning = 100 if self.morning_cover_entity_id in targets else None
         afternoon = 100 if self.afternoon_cover_entity_id in targets else None
         if blocked:
@@ -342,7 +336,7 @@ class ShadeController:
         self.coordinator.cancel_utc_callback("shade-prompt")
         self._scheduled_prompt_at = None
 
-    def _refresh_restore_prompt(self, phase: ShadePhase, room_in_use: bool) -> None:
+    def _refresh_restore_prompt(self, phase: ShadePhase, shade_hold_active: bool) -> None:
         if not self.restore_prompt_transition:
             return
         if phase is not ShadePhase.EVENING:
@@ -352,7 +346,7 @@ class ShadeController:
         if not self.restore_prompt_covers:
             self._clear_restore_prompt()
             return
-        if room_in_use:
+        if shade_hold_active:
             self.restore_prompt_expires_at = 0.0
             self.coordinator.cancel_utc_callback("shade-prompt")
             self._scheduled_prompt_at = None
@@ -465,7 +459,7 @@ class ShadeController:
         await self.coordinator.async_run_shade_evaluation(f"settle:{eid}")
 
     def recommendation(self) -> str | None:
-        if self.room_in_use():
+        if self.shade_hold_active():
             return None
         if self.restore_prompt_transition and dt_util.utcnow().timestamp() < self.restore_prompt_expires_at:
             names = ", ".join(self.cover_name(eid) for eid in self.restore_prompt_covers)

@@ -717,7 +717,7 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
                     "shade_phase": shade_result.phase.value,
                     "shade_decision": shade_result.reason,
                     "shade_manual_override": self._shade.manual_override_phase,
-                    "shade_room_in_use": self._shade.room_in_use(),
+                    "shade_hold_active": self._shade.shade_hold_active(),
                     "shade_owned_closed": self._shade.owned_closed_entities,
                     "shade_restore_prompt": bool(self._shade.restore_prompt_transition),
                     "shade_restore_prompt_expires_at": self._shade.restore_prompt_expires_at or None,

@@ -67,7 +67,7 @@
           "solar_shading": "Solar Shading",
           "morning_cover_entity_id": "Morning curtain",
           "afternoon_cover_entity_id": "Afternoon curtain",
-          "room_in_use_entity_id": "Room in-use sensor or media player (optional)"
+          "room_in_use_entity_id": "Shade hold light (optional)"
         }
       }
     }
