@@ -1,6 +1,19 @@
 # CHANGELOG
 
 
+## v7.0.0 (2026-12-03)
+
+### Features
+
+- Add timed cooling override and comfort diagnostics
+  ([`34e2776`](https://github.com/teh-hippo/ha-home-rules/commit/34e277639943283995b613cd8b7e109ea810a185))
+
+### Breaking Changes
+
+- Select.home_rules_at_ideal_temperature replaces the Stop at Ideal Temperature switch. The saved
+  choice is preserved.
+
+
 ## v6.3.0 (2026-12-03)
 
 ### Features
