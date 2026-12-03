@@ -1,6 +1,14 @@
 # CHANGELOG
 
 
+## v7.0.1 (2026-12-03)
+
+### Bug Fixes
+
+- Anchor Override progress to its original start
+  ([`5b064db`](https://github.com/teh-hippo/ha-home-rules/commit/5b064db2982db9f94e8dd8a432a31376a9bed461))
+
+
 ## v7.0.0 (2026-12-03)
 
 ### Features
