@@ -10,6 +10,12 @@
       "decision": {
         "default": "mdi:comment-question-outline"
       },
+      "comfort": {
+        "default": "mdi:thermometer"
+      },
+      "next_action": {
+        "default": "mdi:timer-sand"
+      },
       "last_changed": {
         "default": "mdi:clock-check-outline"
       },
@@ -37,6 +43,9 @@
       },
       "power_policy": {
         "default": "mdi:transmission-tower"
+      },
+      "at_ideal_temperature": {
+        "default": "mdi:thermometer-check"
       }
     },
     "switch": {
@@ -52,9 +61,6 @@
       "prioritise_battery": {
         "default": "mdi:battery-charging"
       },
-      "stop_at_comfort_temperature": {
-        "default": "mdi:thermometer-check"
-      },
       "automatic_sun_shading": {
         "default": "mdi:curtains"
       }
@@ -62,6 +68,12 @@
     "button": {
       "evaluate_now": {
         "default": "mdi:play-circle-outline"
+      },
+      "manual": {
+        "default": "mdi:timer-outline"
+      },
+      "override": {
+        "default": "mdi:snowflake-alert"
       }
     },
     "number": {

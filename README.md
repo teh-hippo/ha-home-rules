@@ -46,11 +46,18 @@ The integration starts in **Monitor** mode so decisions can be checked before Ho
 
 **Comfort Temperature** is the start threshold and **Ideal Temperature** is the climate target.
 Both are configurable from 16-32°C in 0.5°C steps.
-**Stop at Ideal Temperature** ends automatic runs at the target; it never shortens a manual timer.
+`select.home_rules_at_ideal_temperature` chooses what **Automatic** does at the target:
+**Switch off** (default) ends the run; **Maintain** keeps the aircon on while the usual power and occupancy rules allow.
+Neither choice shortens a manual timer.
 
 Turning the aircon on manually starts the configured internal timer from the climate entity's observed on time.
 Manual mode and setpoint changes preserve the deadline.
 The timer expiry is persisted, so a restart cannot silently reset elapsed runtime.
+In **Automatic** control mode, `button.home_rules_manual` starts the same timed cooling (one hour by default).
+`button.home_rules_override` starts or takes over cooling for up to four hours, allowing battery or grid power and ending early at the ideal temperature.
+Either button honours the restart delay when the aircon is off.
+Pressing the active button again does not reset its timer.
+Override shows its countdown and temperature in the existing Live Activity and ends in the normal **Off** state.
 
 Turning **Cooling Enabled** off stops automatic cooling and blocks new automatic starts.
 Turning **Dry Mode Enabled** off changes automatic Dry to Cool when possible, otherwise stops it.
@@ -108,6 +115,10 @@ Enabling **Prioritise Battery** holds automatic cooling starts until the battery
 ## Diagnostics
 
 `sensor.home_rules_decision` shows the current decision and excludes its diagnostic attributes from Recorder history.
+`sensor.home_rules_mode` shows the current mode, with `timer` displayed as **Manual**.
+`sensor.home_rules_comfort` shows **Cool**, **Comfortable**, or **Warm** using the same indoor readings and thresholds as the Live Activity.
+`sensor.home_rules_next_action` shows a queued **Cool**, **Dry**, or **Off** plan, with `scheduled_at` and `reason` attributes, or **None** when nothing is queued.
+The plan can change if conditions change before the scheduled time.
 Integration diagnostics include controls, policy, recent aircon and shade evaluations, Live Activity recipient state aliases, token expiry, and bounded dispatch outcomes.
 Recipient identifiers and raw tokens are redacted.
 

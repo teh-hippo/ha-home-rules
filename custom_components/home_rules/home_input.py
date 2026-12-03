@@ -173,6 +173,7 @@ class HomeInputReader:
                 battery_charging=battery is not None and isfinite(battery_power) and battery_power < -c.BATTERY_DISCHARGE_TOLERANCE,
                 prioritise_battery=coord._battery_priority_pending(),
                 automatic_target_temperature=coord._adjusted_setpoint if coord._auto_mode else None,
+                timed_run=coord._timed_run,
             ),
             timer,
         )

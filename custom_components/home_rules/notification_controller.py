@@ -215,22 +215,26 @@ class NotificationController:
                     )
                 )
             elif timer is not None:
+                override = home.timed_run is HomeOutput.OVERRIDE
                 reached = coord._manual_comfort_reached
-                title = "Home Comfort" if shade_active else (f"{mode_title} · Comfortable" if reached else mode_title)
+                manual_title = f"Manual {mode_title.lower()}"
+                title = "Override" if override else "Home Comfort" if shade_active else (f"{manual_title} · Comfortable" if reached else manual_title)
+                off_by = dt_util.as_local(timer).strftime("%H:%M")
+                message = f"Override · off at {coord.parameters.temperature_cool:g}°C or by {off_by}" if override else f"Off by {off_by}"
                 candidates.append(
                     ActivityCandidate(
                         "aircon",
                         run_id,
                         self._payload(
                             title,
-                            f"Timer off by {timer:%H:%M}{shade_suffix}",
-                            metrics,
-                            "mdi:home-thermometer" if shade_active else "mdi:air-conditioner",
-                            "#4CAF50" if reached else "#F9A825",
+                            f"{message}{shade_suffix}",
+                            f"Override · {metrics}" if override else metrics,
+                            "mdi:home-thermometer" if shade_active and not override else "mdi:air-conditioner",
+                            "#F44336" if override else "#4CAF50" if reached else "#F9A825",
                             0.9,
                             chronometer=timer.timestamp(),
                         ),
-                        alert_key=f"comfort:{run_id}" if reached else None,
+                        alert_key=f"comfort:{run_id}" if reached and not override else None,
                     )
                 )
             else:
@@ -273,11 +277,13 @@ class NotificationController:
                     )
                 )
             if coord._completed_at is not None and coord._completed_run_id and now - coord._completed_at.timestamp() < c.TIMER_COMPLETION_MINUTES * 60:
+                comfort = coord.parameters.indoor_comfort(home)
+                comfort_label = comfort.value.capitalize() if comfort is not None else "Temperature unknown"
                 candidates.append(
                     ActivityCandidate(
                         "completed",
                         f"completed:{coord._completed_run_id}",
-                        self._payload("Aircon off", f"{coord._completion_stop_reason} · {self.comfort_band(home)}", metrics, "mdi:power-off", "#607D8B", 0.5),
+                        self._payload("Aircon off", f"{coord._completion_stop_reason} · {comfort_label}", metrics, "mdi:power-off", "#607D8B", 0.5),
                         required_run_id=coord._completed_run_id,
                     )
                 )
@@ -566,13 +572,6 @@ class NotificationController:
             return f"{temp} · unknown"
         glyph = "🪫" if home.battery_soc < 50 else "🔋︎"
         return f"{temp} · {glyph}{home.battery_soc:g}%"
-
-    def comfort_band(self, home: HomeInput) -> str:
-        if not home.temperature_available or home.temperature is None:
-            return "Temperature unknown"
-        if home.temperature <= self.coordinator.parameters.temperature_cool:
-            return "Cooled"
-        return "Comfortable" if home.temperature <= self.coordinator.parameters.temperature_threshold else "Warm"
 
     @staticmethod
     def _payload(

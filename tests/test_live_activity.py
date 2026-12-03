@@ -33,6 +33,40 @@ def _load_core_prepare(monkeypatch: Any) -> Any:
     return prepare_live_activity_remote_push
 
 
+async def test_override_takes_over_auto_and_ends_at_ideal_even_with_maintain(hass, init_integration, virtual_climates, register_mobile_app, freezer) -> None:
+    from custom_components.home_rules.const import NOTIFICATION_TAG_TIMER
+
+    register_mobile_app("mobile_app_test", active_key="tok", expires_at=(dt_util.utcnow() + timedelta(hours=8)).timestamp())
+    calls = async_mock_service(hass, "notify", "mobile_app_test")
+    (climate,) = await virtual_climates()
+    await init_integration(climate_entity=climate.entity_id, temperature="28", options=_opts())
+    await hass.services.async_call("select", "select_option", {"entity_id": "select.home_rules_control_mode", "option": "automatic"}, blocking=True)
+    await hass.services.async_call("select", "select_option", {"entity_id": "select.home_rules_at_ideal_temperature", "option": "maintain"}, blocking=True)
+    evaluate = {"entity_id": "button.home_rules_evaluate_now"}
+    await hass.services.async_call("button", "press", evaluate, blocking=True)
+    assert hass.states.get("sensor.home_rules_mode").state == "cool"
+    assert calls[-1].data["title"] == "Cooling"
+
+    await hass.services.async_call("button", "press", {"entity_id": "button.home_rules_override"}, blocking=True)
+    assert hass.states.get("sensor.home_rules_mode").state == "override"
+    assert hass.states.get("binary_sensor.home_rules_auto_mode").state == "off"
+    payload = calls[-1].data
+    assert payload["title"] == "Override"
+    assert payload["data"]["tag"] == NOTIFICATION_TAG_TIMER
+    assert payload["data"]["silent"] is True
+    assert payload["data"]["notification_icon_color"] == "#F44336"
+    assert "28°C" in payload["data"]["critical_text"]
+    assert payload["data"]["chronometer"] is True
+
+    freezer.tick(timedelta(minutes=16))
+    hass.states.async_set("sensor.temperature", "22", {"unit_of_measurement": "°C"})
+    await hass.services.async_call("button", "press", evaluate, blocking=True)
+    assert hass.states.get(climate.entity_id).state == "off"
+    assert hass.states.get("sensor.home_rules_mode").state == "off"
+    assert calls[-1].data["title"] == "Aircon off"
+    assert "Cooling target reached" in calls[-1].data["message"]
+
+
 async def test_core_live_activity_routing_start_update_end_and_token_cleanup(hass, init_integration, register_mobile_app, freezer, monkeypatch) -> None:
     from custom_components.home_rules.const import NOTIFICATION_TAG_TIMER
 
@@ -191,12 +225,21 @@ async def test_warm_prompt_while_home_blocked_url_arrival_and_departure_clear(ha
     await hass.services.async_call("button", "press", {"entity_id": "button.home_rules_evaluate_now"}, blocking=True)
     assert calls[-1].data["title"] == "Cool pending"
     assert "url" not in calls[-1].data["data"]
+    plan = hass.states.get("sensor.home_rules_next_action")
+    assert plan.state == "cool"
+    assert plan.attributes["reason"] == "Solar above cool threshold"
+    scheduled_at = dt_util.parse_datetime(plan.attributes["scheduled_at"])
+    assert scheduled_at is not None
+    assert int(scheduled_at.timestamp()) == calls[-1].data["data"]["when"]
 
     # Back to blocked -> warm_prompt; last person leaves -> clears immediately.
     coord._session.reactivate_at = 0
     hass.states.async_set("sensor.generation", "0", {"unit_of_measurement": "W"})
     await hass.services.async_call("button", "press", {"entity_id": "button.home_rules_evaluate_now"}, blocking=True)
     assert calls[-1].data["title"] == "Warm inside"
+    plan = hass.states.get("sensor.home_rules_next_action")
+    assert plan.state == "none"
+    assert "scheduled_at" not in plan.attributes
     hass.states.async_set("zone.home", "0", {"persons": []})
     await hass.async_block_till_done()
     assert calls[-1].data["message"] == "clear_notification"
@@ -211,12 +254,13 @@ async def test_manual_comfort_milestone_fires_once_and_completion_clears_when_se
     await hass.services.async_call("select", "select_option", {"entity_id": "select.home_rules_control_mode", "option": "automatic"}, blocking=True)
     await hass.services.async_call("button", "press", {"entity_id": "button.home_rules_evaluate_now"}, blocking=True)
     assert len(calls) == 1
+    assert calls[-1].data["title"] == "Manual cooling"
 
     # Token arrives, room drops to comfort threshold -> one non-silent milestone ping, then silent updates.
     hass.data["mobile_app"]["live_activity_tokens"]["wh-1"] = {NOTIFICATION_TAG_TIMER: {"token": "tok", "expires_at": (dt_util.utcnow() + timedelta(hours=8)).timestamp()}}
     hass.states.async_set("sensor.temperature", "23.5", {"unit_of_measurement": "°C"})
     await hass.services.async_call("button", "press", {"entity_id": "button.home_rules_evaluate_now"}, blocking=True)
-    assert calls[-1].data["title"] == "Cooling · Comfortable"
+    assert calls[-1].data["title"] == "Manual cooling · Comfortable"
     assert calls[-1].data["data"]["silent"] is False
 
     freezer.tick(timedelta(minutes=5))
@@ -229,6 +273,8 @@ async def test_manual_comfort_milestone_fires_once_and_completion_clears_when_se
     hass.states.async_set("climate.test", "off")
     await hass.async_block_till_done()
     assert calls[-1].data["title"] == "Aircon off"
+    assert calls[-1].data["message"].endswith(" · Comfortable")
+    assert hass.states.get("sensor.home_rules_comfort").state == "comfortable"
     hass.states.async_set("climate.test", "unavailable")
     hass.states.async_set("sensor.temperature", "not-a-number", {"unit_of_measurement": "°C"})
     freezer.tick(timedelta(minutes=6))

@@ -23,6 +23,7 @@ R_STATE_CHANGE_WAIT = "Waiting minimum time between aircon changes"
 R_DISABLED = "Disabled"
 R_UNKNOWN_MODE = "Unknown aircon mode"
 R_TIMER_EXPIRED = "Timer expired"
+R_OVERRIDE = "Override"
 R_MANUAL = "Manual"
 R_MANUAL_SOLAR_CHARGING = "No one home; prioritising solar battery charging"
 R_AUTO_IDLE = "Auto idle"
@@ -61,8 +62,15 @@ class HomeOutput(StrEnum):
     COOL = "Cool"
     DRY = "Dry"
     TIMER = "Timer"
+    OVERRIDE = "Override"
     DISABLED = "Disabled"
     RESET = "Reset"
+
+
+class Comfort(StrEnum):
+    COOL = "cool"
+    COMFORTABLE = "comfortable"
+    WARM = "warm"
 
 
 @dataclass
@@ -92,6 +100,7 @@ class HomeInput:
     battery_charging: bool = False
     prioritise_battery: bool = False
     automatic_target_temperature: float | None = None
+    timed_run: HomeOutput | None = None
 
 
 @dataclass
@@ -104,13 +113,20 @@ class RuleParameters:
     grid_usage_delay: int
     reactivate_delay: float
     temperature_cool: float
-    stop_at_comfort_temperature: bool = False
+    stop_at_comfort_temperature: bool = True
     solar_run_on_minutes: float = 60.0
     evaluation_interval: float = 180.0
 
     @property
     def temperature_range_valid(self) -> bool:
         return isfinite(self.temperature_cool) and isfinite(self.temperature_threshold) and self.temperature_threshold >= self.temperature_cool
+
+    def indoor_comfort(self, home: HomeInput) -> Comfort | None:
+        if not home.temperature_available or home.temperature is None:
+            return None
+        if home.temperature <= self.temperature_cool:
+            return Comfort.COOL
+        return Comfort.COMFORTABLE if home.temperature <= self.temperature_threshold else Comfort.WARM
 
 
 @dataclass
@@ -187,7 +203,7 @@ def current_state(home: HomeInput) -> HomeOutput:
     if not home.enabled:
         return HomeOutput.DISABLED
     if home.timer and home.aircon_mode != AirconMode.OFF:
-        return HomeOutput.TIMER
+        return home.timed_run or HomeOutput.TIMER
     return {AirconMode.COOL: HomeOutput.COOL, AirconMode.DRY: HomeOutput.DRY, AirconMode.OFF: HomeOutput.OFF, AirconMode.UNKNOWN: HomeOutput.OFF}.get(
         home.aircon_mode, HomeOutput.ON
     )
@@ -281,6 +297,22 @@ def adjust(config: RuleParameters, h: HomeInput, state: CachedState) -> AdjustRe
         return AdjustResult(HomeOutput.NO_CHANGE if state.last is HomeOutput.DISABLED else HomeOutput.DISABLED, R_DISABLED)
     if h.aircon_mode is AirconMode.UNKNOWN:
         return AdjustResult(HomeOutput.NO_CHANGE, R_UNKNOWN_MODE)
+
+    if h.timed_run is not None:
+        override = h.timed_run is HomeOutput.OVERRIDE
+        stop_reason = R_TIMER_EXPIRED if h.timer_expired else None
+        if stop_reason is None and override and h.temperature_available and h.temperature is not None and h.temperature <= config.temperature_cool:
+            stop_reason = R_TARGET_REACHED
+        if stop_reason is not None:
+            return AdjustResult(HomeOutput.OFF, stop_reason) if h.aircon_mode is AirconMode.OFF else _stop(config, h, state, stop_reason, immediate=h.timer_expired)
+        reason = R_OVERRIDE if override else R_MANUAL
+        if h.aircon_mode is AirconMode.OFF and h.now < state.reactivate_at:
+            state.defer_action(HomeOutput.COOL, reason)
+            return AdjustResult(HomeOutput.NO_CHANGE, R_REACTIVATE_WAIT)
+        if h.aircon_mode is not AirconMode.COOL:
+            return AdjustResult(HomeOutput.COOL, reason)
+        if override:
+            return AdjustResult(HomeOutput.NO_CHANGE, reason)
 
     auto_running = h.auto and h.aircon_mode in (AirconMode.COOL, AirconMode.DRY)
     if h.aircon_mode is not AirconMode.OFF and not auto_running:

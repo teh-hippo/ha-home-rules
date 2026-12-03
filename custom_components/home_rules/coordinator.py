@@ -22,7 +22,7 @@ from homeassistant.util import dt as dt_util
 from . import const as c
 from .home_input import HomeInputReader, _InputIssueError, parse_occupancy_state
 from .notification_controller import NotificationController
-from .rules import R_TIMER_EXPIRED, AirconMode, CachedState, HomeInput, HomeOutput, RuleParameters, adjust, apply_adjustment, current_state
+from .rules import R_TIMER_EXPIRED, AirconMode, CachedState, Comfort, HomeInput, HomeOutput, RuleParameters, adjust, apply_adjustment, current_state
 from .shade_controller import ShadeController
 from .shade_rules import ShadePhase
 
@@ -60,7 +60,7 @@ _BOOL_CONTROLS = (
     ("dry_mode_enabled", c.CONF_DRY_MODE_ENABLED, True),
     ("only_cool_when_home", c.CONF_ONLY_COOL_WHEN_HOME, False),
     ("prioritise_battery", c.CONF_PRIORITISE_BATTERY, False),
-    ("stop_at_comfort_temperature", c.CONF_STOP_AT_COMFORT_TEMPERATURE, False),
+    ("stop_at_comfort_temperature", c.CONF_STOP_AT_COMFORT_TEMPERATURE, True),
     ("automatic_sun_shading", c.CONF_SHADE_ENABLED, False),
 )
 _DT_STATE_FIELDS = (
@@ -83,6 +83,10 @@ class CoordinatorData:
     mode: HomeOutput = HomeOutput.OFF
     adjustment: HomeOutput = HomeOutput.NO_CHANGE
     decision: str = ""
+    comfort: Comfort | None = None
+    next_action: HomeOutput | None = None
+    next_action_at: datetime | None = None
+    next_action_reason: str | None = None
     solar_available: bool = False
     auto_mode: bool = False
     timer_finishes_at: datetime | None = None
@@ -98,8 +102,8 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         self.hass, self.config_entry = hass, config_entry
         self._lock, self._session = asyncio.Lock(), CachedState()
         self.control_mode, self.power_policy = c.ControlMode.MONITOR, c.PowerPolicy.SOLAR_ONLY
-        self.cooling_enabled, self.dry_mode_enabled = True, True
-        self.only_cool_when_home = self.prioritise_battery = self.stop_at_comfort_temperature = self.automatic_sun_shading = False
+        self.cooling_enabled = self.dry_mode_enabled = self.stop_at_comfort_temperature = True
+        self.only_cool_when_home = self.prioritise_battery = self.automatic_sun_shading = False
         self._battery_full_date: str | None = None
         self._inputs = HomeInputReader(self)
         self._notifications = NotificationController(self)
@@ -111,6 +115,7 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         self._last_record: dict[str, Any] = {}
         self._fallback_inputs: dict[str, str] = {}
         self._aircon_timer_finishes_at: datetime | None = None
+        self._timed_run: HomeOutput | None = None
         self._aircon_run_started_at: datetime | None = None
         self._observed_aircon_running = False
         self._stop_intent: dict[str, Any] | None = None
@@ -254,6 +259,18 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         self.async_update_listeners()
 
     async def async_set_mode(self, mode: c.ControlMode) -> None:
+        if self._timed_run is not None and mode is not c.ControlMode.AUTOMATIC:
+            async with self._lock:
+                if self._timed_run is not None:
+                    if self._observed_aircon_running:
+                        raise ServiceValidationError(translation_domain=c.DOMAIN, translation_key="timed_run_active")
+                    self._clear_aircon_timer()
+                    self._session.clear_pending_action()
+                    self._sync_deadlines()
+                self.control_mode = mode
+                await self._save_state()
+            await self.async_run_evaluation("control_mode")
+            return
         self.control_mode = mode
         self._schedule_save()
 
@@ -316,6 +333,8 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         )
         for attr, key in _DT_STATE_FIELDS:
             setattr(self, attr, _parse_dt(stored.get(key)))
+        if self._aircon_timer_finishes_at is not None and (timed_run := stored.get("timed_run")) in (HomeOutput.TIMER, HomeOutput.OVERRIDE):
+            self._timed_run = HomeOutput(str(timed_run))
         self._auto_mode, self._last_changed = bool(stored.get("auto_mode", False)), stored.get("last_changed")
         raw_full_date = stored.get("battery_full_date")
         self._battery_full_date = raw_full_date if isinstance(raw_full_date, str) and raw_full_date else None
@@ -452,18 +471,19 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         if new.state == AirconMode.OFF:
             was_running = (
                 self._auto_mode
-                or self._session.last in (HomeOutput.COOL, HomeOutput.DRY, HomeOutput.ON, HomeOutput.TIMER)
+                or self._session.last in (HomeOutput.COOL, HomeOutput.DRY, HomeOutput.ON, HomeOutput.TIMER, HomeOutput.OVERRIDE)
                 or (old is not None and old.state not in _INACTIVE_STATES)
             )
             self._auto_mode = False
             self._reset_target_tracking()
-            self._clear_aircon_timer()
+            if state_changed or self._timed_run is None:
+                self._clear_aircon_timer()
             self._session.last = HomeOutput.OFF
             self._session.clear_solar_run()
             if was_running:
                 self._session.failed_to_change = 0
                 self._session.record_stop(dt_util.utcnow().timestamp(), self.parameters.reactivate_delay)
-        elif state_changed and new_active and old is not None and old_inactive and self._session.last is HomeOutput.TIMER:
+        elif state_changed and new_active and old is not None and old_inactive and self._session.last is HomeOutput.TIMER and self._timed_run is None:
             self._aircon_run_started_at = new.last_changed
             self._aircon_timer_finishes_at = new.last_changed + self._aircon_timer_duration()
             self._sync_deadlines()
@@ -518,6 +538,10 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         except UpdateFailed as err:
             self.async_set_update_error(err)
 
+    async def async_start_timed_run(self, run: HomeOutput) -> None:
+        trigger = "override_button" if run is HomeOutput.OVERRIDE else "manual_button"
+        self.async_set_updated_data(await self._evaluate_with_error_handling(trigger, run))
+
     async def async_run_evaluation(self, trigger: str = "manual") -> None:
         self.async_set_updated_data(await self._evaluate_with_error_handling(trigger))
 
@@ -557,9 +581,11 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
     async def _async_update_data(self) -> CoordinatorData:
         return await self._evaluate_with_error_handling("poll")
 
-    async def _evaluate_with_error_handling(self, trigger: str) -> CoordinatorData:
+    async def _evaluate_with_error_handling(self, trigger: str, request: HomeOutput | None = None) -> CoordinatorData:
         try:
-            return await self._evaluate(trigger)
+            return await self._evaluate(trigger, request)
+        except ServiceValidationError:
+            raise
         except ConfigEntryNotReady as err:
             raise UpdateFailed(str(err)) from err
         except _InputIssueError as err:
@@ -568,17 +594,24 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             self._create_issue(c.ISSUE_RUNTIME, {"error": str(err)})
             raise UpdateFailed(translation_domain=c.DOMAIN, translation_key="update_failed", translation_placeholders={"error": str(err)}) from err
 
-    async def _evaluate(self, trigger: str) -> CoordinatorData:
+    async def _evaluate(self, trigger: str, request: HomeOutput | None = None) -> CoordinatorData:
         async with self._lock:
             if self._quiescing:
                 return self.data
+            if request is not None and self.control_mode is not c.ControlMode.AUTOMATIC:
+                raise ServiceValidationError(translation_domain=c.DOMAIN, translation_key="timed_run_requires_automatic")
             now_dt = dt_util.utcnow()
             now = now_dt.isoformat()
             self._fallback_inputs = {}
-            home, _ = self._inputs.build()
+            home = self._read_evaluation_inputs(now_dt)
             params = self.parameters
             smoothed_gen = self._inputs.smoothed_generation(home.generation, home.now)
+            if not self._initialized and self._observed_aircon_running and home.aircon_mode is AirconMode.OFF:
+                self._clear_aircon_timer()
+                home = replace(home, timer=False, timer_expired=False, timed_run=None)
             self._reconcile_observed_aircon(home)
+            if request is not None and self._timed_run is not request and self._timed_run is not HomeOutput.OVERRIDE:
+                home = await self._begin_timed_run(request, home, now_dt)
             if (
                 not self._initialized
                 and not home.auto
@@ -601,7 +634,7 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
                 home = replace(home, solar_forecast_recovery=await self._inputs.solar_forecast_recovery(params, home.aircon_mode))
             if trigger != "poll":
                 home = replace(home, count_power_tolerance=False)
-            if home.aircon_mode is AirconMode.OFF:
+            if home.aircon_mode is AirconMode.OFF and self._timed_run is None:
                 self._clear_aircon_timer()
                 home = replace(home, timer=False, timer_expired=False)
 
@@ -622,7 +655,11 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             target_temperature = self._adjusted_setpoint if home.auto and self._adjusted_setpoint is not None else params.temperature_cool
             if monitor_stop:
                 self._session.reactivate_at = previous_reactivate_at
-            if reason == R_TIMER_EXPIRED and self._aircon_timer_finishes_at is None:
+            if adjustment is HomeOutput.OFF and home.aircon_mode is AirconMode.OFF and self._timed_run is not None:
+                self._clear_aircon_timer()
+                await self._save_state()
+                adjustment = HomeOutput.NO_CHANGE
+            if reason == R_TIMER_EXPIRED and adjustment is not HomeOutput.NO_CHANGE and self._aircon_timer_finishes_at is None:
                 self._aircon_timer_finishes_at = now_dt
 
             previous = self._session.last
@@ -665,9 +702,11 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
                 self._session.reactivate_at = (
                     max(self._session.reactivate_at, target_reactivate_at) if climate_state is None or climate_state.state == AirconMode.OFF else previous_reactivate_at
                 )
+                if climate_state is not None and climate_state.state == AirconMode.OFF:
+                    self._clear_aircon_timer()
             if (
                 adjustment is HomeOutput.NO_CHANGE
-                and home.auto
+                and (home.auto or home.timed_run is HomeOutput.OVERRIDE)
                 and home.enabled
                 and home.temperature_available
                 and home.aircon_mode in (AirconMode.COOL, AirconMode.DRY)
@@ -690,10 +729,11 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             self._reconcile_observed_aircon(activity_home)
             if activity_home.aircon_mode is AirconMode.OFF:
                 timer = None
+            activity_home = replace(activity_home, timed_run=self._timed_run)
             self._update_manual_comfort(activity_home, timer)
             await self._notifications.sync_live_activity(activity_home, timer)
 
-            mode = HomeOutput.TIMER if timer is not None and home.enabled else self._session.last or current
+            mode = (self._timed_run or HomeOutput.TIMER) if timer is not None and home.enabled else self._session.last or current
             record = (
                 {
                     "time": now,
@@ -737,6 +777,10 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
                 mode=mode,
                 adjustment=adjustment,
                 decision=f"{mode.value} - {reason}",
+                comfort=params.indoor_comfort(home),
+                next_action=self._session.pending_action,
+                next_action_at=dt_util.utc_from_timestamp(self._session.pending_at) if self._session.pending_action is not None else None,
+                next_action_reason=self._session.pending_reason,
                 solar_available=home.have_solar,
                 auto_mode=self._auto_mode,
                 timer_finishes_at=timer,
@@ -745,8 +789,53 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
                 shade_decision=shade_result.reason,
             )
 
+    def _read_evaluation_inputs(self, now: datetime) -> HomeInput:
+        try:
+            return self._inputs.build()[0]
+        except ConfigEntryNotReady, HomeAssistantError, ValueError:
+            deadline = self._aircon_timer_finishes_at
+            climate = self._climate_state()
+            if self._timed_run is None or deadline is None or deadline > now or climate is None or climate.state in _UNAVAILABLE:
+                raise
+            # Missing energy or indoor readings must not prevent a timed stop.
+            return HomeInput(
+                AirconMode(climate.state),
+                False,
+                0,
+                0,
+                False,
+                None,
+                None,
+                False,
+                False,
+                True,
+                self.cooling_enabled,
+                temperature_available=False,
+                humidity_available=False,
+                now=now.timestamp(),
+                timer_expired=True,
+                timed_run=self._timed_run,
+            )
+
+    async def _begin_timed_run(self, run: HomeOutput, home: HomeInput, now: datetime) -> HomeInput:
+        previous = self._timed_run, self._aircon_timer_finishes_at, self._auto_mode
+        self._timed_run = run
+        self._aircon_timer_finishes_at = now + (timedelta(hours=4) if run is HomeOutput.OVERRIDE else self._aircon_timer_duration())
+        self._auto_mode = False
+        try:
+            await self._save_state()
+        except Exception:
+            if self._timed_run is run:
+                self._timed_run, self._aircon_timer_finishes_at, self._auto_mode = previous
+            raise
+        self._sync_deadlines()
+        if self._timed_run is not run:
+            return self._inputs.build()[0]
+        self._reset_target_tracking()
+        return replace(home, auto=False, timer=True, timer_expired=False, automatic_target_temperature=None, timed_run=run)
+
     def _update_manual_comfort(self, home: HomeInput, timer: datetime | None) -> None:
-        if timer is None or self.control_mode is not c.ControlMode.AUTOMATIC or not home.temperature_available or home.temperature is None:
+        if timer is None or home.timed_run is HomeOutput.OVERRIDE or self.control_mode is not c.ControlMode.AUTOMATIC or not home.temperature_available or home.temperature is None:
             return
         if home.temperature > self.parameters.temperature_threshold:
             self._manual_comfort_armed = True
@@ -756,7 +845,7 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
     def _sync_on_startup(self, current: HomeOutput, home: HomeInput) -> None:
         if (
             home.aircon_mode is AirconMode.OFF
-            and self._session.last in (HomeOutput.COOL, HomeOutput.DRY, HomeOutput.ON, HomeOutput.TIMER)
+            and self._session.last in (HomeOutput.COOL, HomeOutput.DRY, HomeOutput.ON, HomeOutput.TIMER, HomeOutput.OVERRIDE)
             and self._session.reactivate_at <= home.now
         ):
             self._session.record_stop(home.now, self.parameters.reactivate_delay)
@@ -809,10 +898,11 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         if adjustment is HomeOutput.TIMER:
             self._ensure_aircon_timer()
         elif adjustment in (HomeOutput.COOL, HomeOutput.DRY):
-            self._clear_aircon_timer()
+            if self._timed_run is None:
+                self._clear_aircon_timer()
             self._remember_aircon_run_start()
             self._aircon_run_started_at = self._aircon_run_started_at or dt_util.utcnow()
-            self._auto_mode = True
+            self._auto_mode = self._timed_run is None
 
     def _active_aircon_timer(self) -> datetime | None:
         deadline = self._aircon_timer_finishes_at
@@ -833,6 +923,7 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
 
     def _clear_aircon_timer(self) -> None:
         self._aircon_timer_finishes_at = None
+        self._timed_run = None
         self._session.manual_seen_home = False
         self.cancel_utc_callback("aircon-timer")
 
@@ -844,6 +935,7 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             "controls": controls,
             "session": session,
             "auto_mode": self._auto_mode,
+            "timed_run": self._timed_run.value if self._timed_run is not None else None,
             "battery_full_date": self._battery_full_date,
             "last_changed": self._last_changed,
             "recent_evaluations": list(self._recent)[:10],

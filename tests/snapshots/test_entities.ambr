@@ -149,6 +149,106 @@
     'state': 'unknown',
   })
 # ---
+# name: test_platform_entities_snapshot[button][button.home_rules_manual-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('home_rules', 'home_rules_test_entry')]>,
+    'disabled_by': None,
+    'domain': 'button',
+    'entity_category': None,
+    'entity_id': 'button.home_rules_manual',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Manual',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Manual',
+    'platform': 'home_rules',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'manual',
+    'unique_id': 'home_rules_test_entry_manual',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_platform_entities_snapshot[button][button.home_rules_manual-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Home Rules Manual',
+    }),
+    'context': <ANY>,
+    'entity_id': 'button.home_rules_manual',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'unknown',
+  })
+# ---
+# name: test_platform_entities_snapshot[button][button.home_rules_override-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('home_rules', 'home_rules_test_entry')]>,
+    'disabled_by': None,
+    'domain': 'button',
+    'entity_category': None,
+    'entity_id': 'button.home_rules_override',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Override',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Override',
+    'platform': 'home_rules',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'override',
+    'unique_id': 'home_rules_test_entry_override',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_platform_entities_snapshot[button][button.home_rules_override-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Home Rules Override',
+    }),
+    'context': <ANY>,
+    'entity_id': 'button.home_rules_override',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'unknown',
+  })
+# ---
 # name: test_platform_entities_snapshot[number][number.home_rules_afternoon_shade_overlap-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
@@ -329,6 +429,65 @@
     'state': '22.0',
   })
 # ---
+# name: test_platform_entities_snapshot[select][select.home_rules_at_ideal_temperature-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'switch_off',
+        'maintain',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('home_rules', 'home_rules_test_entry')]>,
+    'disabled_by': None,
+    'domain': 'select',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'select.home_rules_at_ideal_temperature',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'At ideal temperature',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'At ideal temperature',
+    'platform': 'home_rules',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'at_ideal_temperature',
+    'unique_id': 'home_rules_test_entry_stop_at_comfort_temperature',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_platform_entities_snapshot[select][select.home_rules_at_ideal_temperature-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Home Rules At ideal temperature',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'switch_off',
+        'maintain',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.home_rules_at_ideal_temperature',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'switch_off',
+  })
+# ---
 # name: test_platform_entities_snapshot[select][select.home_rules_automatic_power_use-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
@@ -463,6 +622,7 @@
         'cool',
         'dry',
         'timer',
+        'override',
         'disabled',
         'reset',
       ]),
@@ -509,6 +669,7 @@
         'cool',
         'dry',
         'timer',
+        'override',
         'disabled',
         'reset',
       ]),
@@ -519,6 +680,68 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'cool',
+  })
+# ---
+# name: test_platform_entities_snapshot[sensor][sensor.home_rules_comfort-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'cool',
+        'comfortable',
+        'warm',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('home_rules', 'home_rules_test_entry')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.home_rules_comfort',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Comfort',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.ENUM: 'enum'>,
+    'original_icon': None,
+    'original_name': 'Comfort',
+    'platform': 'home_rules',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'comfort',
+    'unique_id': 'home_rules_test_entry_comfort',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_platform_entities_snapshot[sensor][sensor.home_rules_comfort-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Home Rules Comfort',
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'cool',
+        'comfortable',
+        'warm',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.home_rules_comfort',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'warm',
   })
 # ---
 # name: test_platform_entities_snapshot[sensor][sensor.home_rules_decision-entry]
@@ -642,6 +865,7 @@
         'cool',
         'dry',
         'timer',
+        'override',
         'disabled',
         'reset',
       ]),
@@ -688,6 +912,7 @@
         'cool',
         'dry',
         'timer',
+        'override',
         'disabled',
         'reset',
       ]),
@@ -698,6 +923,70 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'cool',
+  })
+# ---
+# name: test_platform_entities_snapshot[sensor][sensor.home_rules_next_action-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'none',
+        'cool',
+        'dry',
+        'off',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('home_rules', 'home_rules_test_entry')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.home_rules_next_action',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Next action',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.ENUM: 'enum'>,
+    'original_icon': None,
+    'original_name': 'Next action',
+    'platform': 'home_rules',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'next_action',
+    'unique_id': 'home_rules_test_entry_next_action',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_platform_entities_snapshot[sensor][sensor.home_rules_next_action-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Home Rules Next action',
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'none',
+        'cool',
+        'dry',
+        'off',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.home_rules_next_action',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'none',
   })
 # ---
 # name: test_platform_entities_snapshot[sensor][sensor.home_rules_shade_decision-entry]
@@ -1121,56 +1410,6 @@
     }),
     'context': <ANY>,
     'entity_id': 'switch.home_rules_prioritise_battery',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'off',
-  })
-# ---
-# name: test_platform_entities_snapshot[switch][switch.home_rules_stop_at_ideal_temperature-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': None,
-    'config_entry_id': <ANY>,
-    'config_subentry_id': None,
-    'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('home_rules', 'home_rules_test_entry')]>,
-    'disabled_by': None,
-    'domain': 'switch',
-    'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'switch.home_rules_stop_at_ideal_temperature',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'Stop at Ideal Temperature',
-    'options': dict({
-    }),
-    'original_device_class': None,
-    'original_icon': None,
-    'original_name': 'Stop at Ideal Temperature',
-    'platform': 'home_rules',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': 'stop_at_comfort_temperature',
-    'unique_id': 'home_rules_test_entry_stop_at_comfort_temperature',
-    'unit_of_measurement': None,
-  })
-# ---
-# name: test_platform_entities_snapshot[switch][switch.home_rules_stop_at_ideal_temperature-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Home Rules Stop at Ideal Temperature',
-    }),
-    'context': <ANY>,
-    'entity_id': 'switch.home_rules_stop_at_ideal_temperature',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,

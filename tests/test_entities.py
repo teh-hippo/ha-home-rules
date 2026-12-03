@@ -10,7 +10,7 @@ from homeassistant.const import ATTR_ENTITY_ID, Platform
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
-from pytest_homeassistant.common import snapshot_platform
+from pytest_homeassistant.common import async_fire_time_changed_exact, snapshot_platform
 
 from custom_components.home_rules.const import PLATFORMS
 from tests.conftest import FROZEN_TIME
@@ -90,6 +90,58 @@ async def test_timer_sensor_exposes_native_timestamp(hass, init_integration, fre
     assert hass.states.get("sensor.home_rules_timer_countdown").state == "unknown"
 
 
+async def test_comfort_sensor_uses_indoor_temperature_thresholds(hass, loaded_entry) -> None:
+    sensor = "sensor.home_rules_comfort"
+    assert hass.states.get(sensor).state == "warm"
+
+    for temperature, expected in (("24", "comfortable"), ("22", "cool"), ("unavailable", "unknown")):
+        hass.states.async_set("sensor.temperature", temperature, {"unit_of_measurement": "°C"})
+        await hass.services.async_call("button", "press", {ATTR_ENTITY_ID: "button.home_rules_evaluate_now"}, blocking=True)
+        assert hass.states.get(sensor).state == expected
+
+
+@pytest.mark.parametrize(("button", "mode", "hours"), [("manual", "timer", 1), ("override", "override", 4)])
+async def test_timed_cooling_buttons_use_restart_delay_and_preserve_deadline(hass, init_integration, virtual_climates, freezer, button: str, mode: str, hours: int) -> None:
+    freezer.move_to(FROZEN_TIME)
+    (climate,) = await virtual_climates()
+    entry = await init_integration(climate_entity=climate.entity_id, grid="500", generation="0")
+    control = "select.home_rules_control_mode"
+    mode_sensor = "sensor.home_rules_mode"
+    timer = "sensor.home_rules_timer_countdown"
+    press = {ATTR_ENTITY_ID: f"button.home_rules_{button}"}
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call("button", "press", press, blocking=True)
+    await hass.services.async_call("select", "select_option", {ATTR_ENTITY_ID: control, "option": "automatic"}, blocking=True)
+
+    entry.runtime_data._session.reactivate_at = (FROZEN_TIME + timedelta(minutes=5)).timestamp()
+    await hass.services.async_call("button", "press", press, blocking=True)
+    assert hass.states.get(climate.entity_id).state == "off"
+    assert hass.states.get("sensor.home_rules_next_action").state == "cool"
+
+    freezer.tick(timedelta(minutes=5))
+    async_fire_time_changed_exact(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+    assert hass.states.get(climate.entity_id).state == "cool"
+    assert hass.states.get(mode_sensor).state == mode
+    deadline = FROZEN_TIME + timedelta(hours=hours)
+    assert dt_util.parse_datetime(hass.states.get(timer).state) == deadline
+
+    await hass.services.async_call("button", "press", press, blocking=True)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get(mode_sensor).state == mode
+    assert dt_util.parse_datetime(hass.states.get(timer).state) == deadline
+
+    if button == "override":
+        hass.states.async_set("sensor.temperature", "not-a-number", {"unit_of_measurement": "°C"})
+    freezer.move_to(deadline)
+    async_fire_time_changed_exact(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+    assert hass.states.get(climate.entity_id).state == "off"
+    assert hass.states.get(mode_sensor).state == "off"
+    assert hass.states.get(timer).state == "unknown"
+
+
 async def test_renamed_entity_ids_preserved_by_unique_id(hass, mock_entry) -> None:
     from custom_components.home_rules.const import DOMAIN
 
@@ -110,6 +162,30 @@ async def test_controls_and_paired_temperature_numbers(hass, loaded_entry) -> No
     assert float(hass.states.get("number.home_rules_comfort_temperature").state) == 26.0
     await hass.services.async_call("button", "press", {ATTR_ENTITY_ID: "button.home_rules_evaluate_now"}, blocking=True)
     assert hass.states.get("sensor.home_rules_decision").attributes["reason"] == "Temperature below comfort temperature"
+
+
+@pytest.mark.parametrize(("option", "expected"), [("switch_off", "off"), ("maintain", "cool")])
+async def test_at_ideal_temperature_controls_automatic_stop(hass, init_integration, virtual_climates, freezer, option: str, expected: str) -> None:
+    freezer.move_to(FROZEN_TIME)
+    (climate,) = await virtual_climates()
+    entry = await init_integration(climate_entity=climate.entity_id)
+    setting = "select.home_rules_at_ideal_temperature"
+    evaluate = "button.home_rules_evaluate_now"
+    assert hass.states.get(setting).state == "switch_off"
+
+    await hass.services.async_call("select", "select_option", {ATTR_ENTITY_ID: setting, "option": option}, blocking=True)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    assert hass.states.get(setting).state == option
+
+    freezer.tick(timedelta(minutes=16))
+    await hass.services.async_call("select", "select_option", {ATTR_ENTITY_ID: "select.home_rules_control_mode", "option": "automatic"}, blocking=True)
+    await hass.services.async_call("button", "press", {ATTR_ENTITY_ID: evaluate}, blocking=True)
+    assert hass.states.get(climate.entity_id).state == "cool"
+
+    freezer.tick(timedelta(minutes=16))
+    hass.states.async_set("sensor.temperature", "22", {"unit_of_measurement": "°C"})
+    await hass.services.async_call("button", "press", {ATTR_ENTITY_ID: evaluate}, blocking=True)
+    assert hass.states.get(climate.entity_id).state == expected
 
 
 @pytest.mark.parametrize(

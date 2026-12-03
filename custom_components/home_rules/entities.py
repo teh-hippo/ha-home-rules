@@ -19,7 +19,7 @@ from homeassistant.util import dt as dt_util
 
 from . import const as c
 from .coordinator import HomeRulesConfigEntry, HomeRulesCoordinator
-from .rules import HomeOutput
+from .rules import Comfort, HomeOutput
 from .shade_rules import ShadePhase
 
 _DIAG, _CONF, _TS, _ENUM = EntityCategory.DIAGNOSTIC, EntityCategory.CONFIG, SensorDeviceClass.TIMESTAMP, SensorDeviceClass.ENUM
@@ -56,6 +56,8 @@ SENSORS = (
     SensorEntityDescription(key="mode", translation_key="mode", device_class=_ENUM, options=_OUTPUT_OPTIONS),
     SensorEntityDescription(key="adjustment", translation_key="adjustment", device_class=_ENUM, options=_OUTPUT_OPTIONS),
     SensorEntityDescription(key="decision", translation_key="decision", entity_category=_DIAG),
+    SensorEntityDescription(key="comfort", translation_key="comfort", entity_category=_DIAG, device_class=_ENUM, options=[level.value for level in Comfort]),
+    SensorEntityDescription(key="next_action", translation_key="next_action", entity_category=_DIAG, device_class=_ENUM, options=["none", "cool", "dry", "off"]),
     SensorEntityDescription(key="last_changed", translation_key="last_changed", device_class=_TS, entity_category=_DIAG),
     SensorEntityDescription(key="timer_finishes_at", translation_key="timer_finishes_at", device_class=_TS, entity_category=_DIAG),
     SensorEntityDescription(key="shade_phase", translation_key="shade_phase", device_class=_ENUM, options=_SHADE_OPTIONS, entity_category=_DIAG),
@@ -64,7 +66,7 @@ SENSORS = (
 BINARY_SENSORS = tuple(BinarySensorEntityDescription(key=k, translation_key=k, entity_category=_DIAG) for k in ("solar_available", "auto_mode"))
 SWITCHES = tuple(
     SwitchEntityDescription(key=k, translation_key=k, entity_category=_CONF)
-    for k in ("cooling_enabled", "dry_mode_enabled", c.CONF_ONLY_COOL_WHEN_HOME, c.CONF_PRIORITISE_BATTERY, c.CONF_STOP_AT_COMFORT_TEMPERATURE, c.CONF_SHADE_ENABLED)
+    for k in ("cooling_enabled", "dry_mode_enabled", c.CONF_ONLY_COOL_WHEN_HOME, c.CONF_PRIORITISE_BATTERY, c.CONF_SHADE_ENABLED)
 )
 SELECTS = (
     SelectDescription(
@@ -82,6 +84,14 @@ SELECTS = (
         options=[p.value for p in c.PowerPolicy],
         current=lambda co: co.power_policy.value,
         select=lambda co, opt: co.async_set_power_policy(c.PowerPolicy(opt)),
+    ),
+    SelectDescription(
+        key=c.CONF_STOP_AT_COMFORT_TEMPERATURE,
+        translation_key="at_ideal_temperature",
+        entity_category=_CONF,
+        options=["switch_off", "maintain"],
+        current=lambda co: "switch_off" if co.stop_at_comfort_temperature else "maintain",
+        select=lambda co, opt: co.async_set_control(c.CONF_STOP_AT_COMFORT_TEMPERATURE, opt == "switch_off"),
     ),
 )
 NUMBERS = tuple(
@@ -128,6 +138,19 @@ class HomeRulesDecisionSensor(HomeRulesSensor):
     def extra_state_attributes(self) -> dict[str, Any]:
         last = self.coordinator.last_evaluation
         return {k: last[k] for k in _DECISION_ATTRS if k in last}
+
+
+class HomeRulesNextActionSensor(HomeRulesSensor):
+    @property
+    def native_value(self) -> str:
+        return _to_enum_slug(action) if (action := self.coordinator.data.next_action) is not None else "none"
+
+    @property
+    def extra_state_attributes(self) -> dict[str, str | None]:
+        data = self.coordinator.data
+        if data.next_action_at is None:
+            return {}
+        return {"scheduled_at": data.next_action_at.isoformat(), "reason": data.next_action_reason}
 
 
 class HomeRulesBinarySensor(HomeRulesEntity, BinarySensorEntity):
@@ -192,6 +215,16 @@ class HomeRulesEvaluateButton(_ControlEntity, ButtonEntity):
         await self.coordinator.async_run_evaluation("manual")
 
 
+class HomeRulesTimedRunButton(_ControlEntity, ButtonEntity):
+    def __init__(self, entry: Entry, coordinator: Coord, key: str, run: HomeOutput) -> None:
+        super().__init__(entry, coordinator, key)
+        self._attr_translation_key = key
+        self._run = run
+
+    async def async_press(self) -> None:
+        await self.coordinator.async_start_timed_run(self._run)
+
+
 class HomeRulesNumberEntity(_ControlEntity, NumberEntity):
     entity_description: NumberDescription
     _attr_mode = NumberMode.BOX
@@ -236,7 +269,8 @@ class HomeRulesShadeTimeEntity(_ControlEntity, TimeEntity):
 
 async def async_setup_sensor_entry(hass: HomeAssistant, entry: Entry, add: AddEntitiesCallback) -> None:
     coord = entry.runtime_data
-    add(HomeRulesDecisionSensor(entry, coord, d) if d.key == "decision" else HomeRulesSensor(entry, coord, d) for d in SENSORS)
+    specialised = {"decision": HomeRulesDecisionSensor, "next_action": HomeRulesNextActionSensor}
+    add(specialised.get(d.key, HomeRulesSensor)(entry, coord, d) for d in SENSORS)
 
 
 async def async_setup_binary_sensor_entry(hass: HomeAssistant, entry: Entry, add: AddEntitiesCallback) -> None:
@@ -252,7 +286,14 @@ async def async_setup_switch_entry(hass: HomeAssistant, entry: Entry, add: AddEn
 
 
 async def async_setup_button_entry(hass: HomeAssistant, entry: Entry, add: AddEntitiesCallback) -> None:
-    add([HomeRulesEvaluateButton(entry, entry.runtime_data)])
+    coord = entry.runtime_data
+    add(
+        [
+            HomeRulesEvaluateButton(entry, coord),
+            HomeRulesTimedRunButton(entry, coord, "manual", HomeOutput.TIMER),
+            HomeRulesTimedRunButton(entry, coord, "override", HomeOutput.OVERRIDE),
+        ]
+    )
 
 
 async def async_setup_number_entry(hass: HomeAssistant, entry: Entry, add: AddEntitiesCallback) -> None:
