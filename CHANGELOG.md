@@ -1,6 +1,14 @@
 # CHANGELOG
 
 
+## v7.0.2 (2026-12-03)
+
+### Bug Fixes
+
+- Keep temperature and battery visible in Override
+  ([`316c24c`](https://github.com/teh-hippo/ha-home-rules/commit/316c24cbdb67bb5be25b620ab470e7bf29b44642))
+
+
 ## v7.0.1 (2026-12-03)
 
 ### Bug Fixes
