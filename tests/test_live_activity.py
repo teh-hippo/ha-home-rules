@@ -34,18 +34,21 @@ def _load_core_prepare(monkeypatch: Any) -> Any:
 
 
 async def test_override_takes_over_auto_and_ends_at_ideal_even_with_maintain(hass, init_integration, virtual_climates, register_mobile_app, freezer) -> None:
-    from custom_components.home_rules.const import NOTIFICATION_TAG_TIMER
+    from custom_components.home_rules.const import CONF_BATTERY_SOC_ENTITY_ID, NOTIFICATION_TAG_TIMER
 
     register_mobile_app("mobile_app_test", active_key="tok", expires_at=(dt_util.utcnow() + timedelta(hours=8)).timestamp())
     calls = async_mock_service(hass, "notify", "mobile_app_test")
     (climate,) = await virtual_climates()
-    await init_integration(climate_entity=climate.entity_id, temperature="28", options=_opts())
+    hass.states.async_set("sensor.battery_soc", "97", {"unit_of_measurement": "%"})
+    await init_integration(climate_entity=climate.entity_id, temperature="28", options={**_opts(), CONF_BATTERY_SOC_ENTITY_ID: "sensor.battery_soc"})
     await hass.services.async_call("select", "select_option", {"entity_id": "select.home_rules_control_mode", "option": "automatic"}, blocking=True)
     await hass.services.async_call("select", "select_option", {"entity_id": "select.home_rules_at_ideal_temperature", "option": "maintain"}, blocking=True)
     evaluate = {"entity_id": "button.home_rules_evaluate_now"}
     await hass.services.async_call("button", "press", evaluate, blocking=True)
     assert hass.states.get("sensor.home_rules_mode").state == "cool"
     assert calls[-1].data["title"] == "Cooling"
+    metrics = calls[-1].data["data"]["critical_text"]
+    assert "28°C" in metrics and "97%" in metrics
 
     freezer.tick(timedelta(minutes=2))
     await hass.services.async_call("button", "press", {"entity_id": "button.home_rules_override"}, blocking=True)
@@ -56,7 +59,7 @@ async def test_override_takes_over_auto_and_ends_at_ideal_even_with_maintain(has
     assert payload["data"]["tag"] == NOTIFICATION_TAG_TIMER
     assert payload["data"]["silent"] is True
     assert payload["data"]["notification_icon_color"] == "#F44336"
-    assert "28°C" in payload["data"]["critical_text"]
+    assert payload["data"]["critical_text"] == metrics
     assert payload["data"]["chronometer"] is True
     assert payload["data"]["progress"] == 0
     assert payload["data"]["progress_max"] == 14400

@@ -225,7 +225,7 @@ class NotificationController:
                 payload = self._payload(
                     title,
                     f"{message}{shade_suffix}",
-                    f"Override · {metrics}" if override else metrics,
+                    metrics,
                     "mdi:home-thermometer" if shade_active and not override else "mdi:air-conditioner",
                     "#F44336" if override else "#4CAF50" if reached else "#F9A825",
                     0.9,
