@@ -221,19 +221,25 @@ class NotificationController:
                 title = "Override" if override else "Home Comfort" if shade_active else (f"{manual_title} · Comfortable" if reached else manual_title)
                 off_by = dt_util.as_local(timer).strftime("%H:%M")
                 message = f"Override · off at {coord.parameters.temperature_cool:g}°C or by {off_by}" if override else f"Off by {off_by}"
+                deadline = timer.timestamp()
+                payload = self._payload(
+                    title,
+                    f"{message}{shade_suffix}",
+                    f"Override · {metrics}" if override else metrics,
+                    "mdi:home-thermometer" if shade_active and not override else "mdi:air-conditioner",
+                    "#F44336" if override else "#4CAF50" if reached else "#F9A825",
+                    0.9,
+                    chronometer=deadline,
+                )
+                if override:
+                    duration = c.OVERRIDE_DURATION_SECONDS
+                    elapsed = max(0, min(duration, int(now - (deadline - duration))))
+                    payload["data"].update(progress=elapsed, progress_max=duration, progress_bar_direction="decreasing")
                 candidates.append(
                     ActivityCandidate(
                         "aircon",
                         run_id,
-                        self._payload(
-                            title,
-                            f"{message}{shade_suffix}",
-                            f"Override · {metrics}" if override else metrics,
-                            "mdi:home-thermometer" if shade_active and not override else "mdi:air-conditioner",
-                            "#F44336" if override else "#4CAF50" if reached else "#F9A825",
-                            0.9,
-                            chronometer=timer.timestamp(),
-                        ),
+                        payload,
                         alert_key=f"comfort:{run_id}" if reached and not override else None,
                     )
                 )
@@ -502,6 +508,7 @@ class NotificationController:
         result = deepcopy(payload)
         if isinstance(data := result.get("data"), dict):
             data.pop("critical_text", None)
+            data.pop("progress", None)
         return result
 
     def _schedule_timer(self, key: str, seconds: float) -> None:

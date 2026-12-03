@@ -58,6 +58,7 @@ In **Automatic** control mode, `button.home_rules_manual` starts the same timed 
 Either button honours the restart delay when the aircon is off.
 Pressing the active button again does not reset its timer.
 Override shows its countdown and temperature in the existing Live Activity and ends in the normal **Off** state.
+The progress bar drains from the original start time and refreshes on Live Activity updates; the countdown still ticks on the phone.
 
 Turning **Cooling Enabled** off stops automatic cooling and blocks new automatic starts.
 Turning **Dry Mode Enabled** off changes automatic Dry to Cool when possible, otherwise stops it.

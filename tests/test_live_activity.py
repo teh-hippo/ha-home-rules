@@ -47,6 +47,7 @@ async def test_override_takes_over_auto_and_ends_at_ideal_even_with_maintain(has
     assert hass.states.get("sensor.home_rules_mode").state == "cool"
     assert calls[-1].data["title"] == "Cooling"
 
+    freezer.tick(timedelta(minutes=2))
     await hass.services.async_call("button", "press", {"entity_id": "button.home_rules_override"}, blocking=True)
     assert hass.states.get("sensor.home_rules_mode").state == "override"
     assert hass.states.get("binary_sensor.home_rules_auto_mode").state == "off"
@@ -57,8 +58,21 @@ async def test_override_takes_over_auto_and_ends_at_ideal_even_with_maintain(has
     assert payload["data"]["notification_icon_color"] == "#F44336"
     assert "28°C" in payload["data"]["critical_text"]
     assert payload["data"]["chronometer"] is True
+    assert payload["data"]["progress"] == 0
+    assert payload["data"]["progress_max"] == 14400
+    assert payload["data"]["progress_bar_direction"] == "decreasing"
+    deadline = payload["data"]["when"]
 
-    freezer.tick(timedelta(minutes=16))
+    sent = len(calls)
+    freezer.tick(timedelta(minutes=1))
+    await hass.services.async_call("button", "press", evaluate, blocking=True)
+    assert len(calls) == sent
+
+    freezer.tick(timedelta(minutes=29))
+    await hass.services.async_call("button", "press", evaluate, blocking=True)
+    updated = calls[-1].data["data"]
+    assert (updated["progress"], updated["progress_max"], updated["when"]) == (1800, 14400, deadline)
+
     hass.states.async_set("sensor.temperature", "22", {"unit_of_measurement": "°C"})
     await hass.services.async_call("button", "press", evaluate, blocking=True)
     assert hass.states.get(climate.entity_id).state == "off"

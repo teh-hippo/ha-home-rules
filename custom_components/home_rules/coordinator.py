@@ -820,7 +820,7 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
     async def _begin_timed_run(self, run: HomeOutput, home: HomeInput, now: datetime) -> HomeInput:
         previous = self._timed_run, self._aircon_timer_finishes_at, self._auto_mode
         self._timed_run = run
-        self._aircon_timer_finishes_at = now + (timedelta(hours=4) if run is HomeOutput.OVERRIDE else self._aircon_timer_duration())
+        self._aircon_timer_finishes_at = now + (timedelta(seconds=c.OVERRIDE_DURATION_SECONDS) if run is HomeOutput.OVERRIDE else self._aircon_timer_duration())
         self._auto_mode = False
         try:
             await self._save_state()
