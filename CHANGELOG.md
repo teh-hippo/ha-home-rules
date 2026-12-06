@@ -1,6 +1,25 @@
 # CHANGELOG
 
 
+## v7.1.0 (2026-12-06)
+
+### Chores
+
+- **deps**: Lock file maintenance
+  ([`6b2a35a`](https://github.com/teh-hippo/ha-home-rules/commit/6b2a35a0a7c76611b3524fe8b7a1320fc3d7f5c8))
+
+- **deps**: Lock file maintenance
+  ([`b75efb9`](https://github.com/teh-hippo/ha-home-rules/commit/b75efb9eae5b24ed429053be15023136625b5331))
+
+- **deps**: Update astral-sh/setup-uv action to v10.4.1
+  ([`48db0b0`](https://github.com/teh-hippo/ha-home-rules/commit/48db0b035ae29ba50c163241935054babb0fa0d1))
+
+### Features
+
+- Publish Home Rules display status for the StickS3
+  ([`0d30d2c`](https://github.com/teh-hippo/ha-home-rules/commit/0d30d2c7776f8f67261b2a0c35f8f3a27488245d))
+
+
 ## v7.0.2 (2026-12-03)
 
 ### Bug Fixes
