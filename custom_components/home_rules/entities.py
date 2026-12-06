@@ -11,14 +11,16 @@ from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, Sen
 from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
 from homeassistant.components.time import TimeEntity, TimeEntityDescription
 from homeassistant.const import MATCH_ALL, EntityCategory
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.event import async_track_utc_time_change
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
 from . import const as c
 from .coordinator import HomeRulesConfigEntry, HomeRulesCoordinator
+from .decision_text import overview_heading, overview_text
 from .rules import Comfort, HomeOutput
 from .shade_rules import ShadePhase
 
@@ -134,10 +136,28 @@ class HomeRulesSensor(HomeRulesEntity, SensorEntity):
 class HomeRulesDecisionSensor(HomeRulesSensor):
     _unrecorded_attributes = frozenset({MATCH_ALL})
 
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(async_track_utc_time_change(self.hass, self._refresh_timer_text, second=0))
+
+    @callback
+    def _refresh_timer_text(self, _: datetime) -> None:
+        if self.coordinator.data.mode is HomeOutput.TIMER and self.coordinator.data.timer_finishes_at is not None:
+            self.async_write_ha_state()
+
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         last = self.coordinator.last_evaluation
-        return {k: last[k] for k in _DECISION_ATTRS if k in last}
+        data = self.coordinator.data
+        control = self.coordinator.control_mode
+        heading, tone = overview_heading(control, data.aircon_mode, data.comfort)
+        timer_seconds = (data.timer_finishes_at - dt_util.utcnow()).total_seconds() if data.timer_finishes_at is not None else None
+        return {
+            **{k: last[k] for k in _DECISION_ATTRS if k in last},
+            "overview_heading": heading,
+            "overview_heading_tone": tone,
+            "overview_text": overview_text(control, data.mode, data.aircon_mode, data.overview_reason, data.comfort, timer_seconds),
+        }
 
 
 class HomeRulesNextActionSensor(HomeRulesSensor):

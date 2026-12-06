@@ -22,7 +22,20 @@ from homeassistant.util import dt as dt_util
 from . import const as c
 from .home_input import HomeInputReader, _InputIssueError, parse_occupancy_state
 from .notification_controller import NotificationController
-from .rules import R_TIMER_EXPIRED, AirconMode, CachedState, Comfort, HomeInput, HomeOutput, RuleParameters, adjust, apply_adjustment, current_state
+from .rules import (
+    R_REACTIVATE_WAIT,
+    R_TIMER_EXPIRED,
+    AirconMode,
+    CachedState,
+    Comfort,
+    HomeInput,
+    HomeOutput,
+    RuleParameters,
+    adjust,
+    apply_adjustment,
+    cooling_blocked_reason,
+    current_state,
+)
 from .shade_controller import ShadeController
 from .shade_rules import ShadePhase
 
@@ -81,8 +94,10 @@ def _parse_dt(value: object) -> datetime | None:
 @dataclass
 class CoordinatorData:
     mode: HomeOutput = HomeOutput.OFF
+    aircon_mode: AirconMode = AirconMode.UNKNOWN
     adjustment: HomeOutput = HomeOutput.NO_CHANGE
     decision: str = ""
+    overview_reason: str = ""
     comfort: Comfort | None = None
     next_action: HomeOutput | None = None
     next_action_at: datetime | None = None
@@ -734,6 +749,10 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             await self._notifications.sync_live_activity(activity_home, timer)
 
             mode = (self._timed_run or HomeOutput.TIMER) if timer is not None and home.enabled else self._session.last or current
+            overview_reason = reason
+            if self._timed_run is None and (reason == R_REACTIVATE_WAIT or (adjustment is HomeOutput.OFF and home.aircon_mode is not AirconMode.OFF)):
+                observed = replace(decision_home, aircon_mode=activity_home.aircon_mode)
+                overview_reason = cooling_blocked_reason(params, observed) or reason
             record = (
                 {
                     "time": now,
@@ -775,8 +794,10 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             self._first_refresh_done = True
             return CoordinatorData(
                 mode=mode,
+                aircon_mode=activity_home.aircon_mode,
                 adjustment=adjustment,
                 decision=f"{mode.value} - {reason}",
+                overview_reason=overview_reason,
                 comfort=params.indoor_comfort(home),
                 next_action=self._session.pending_action,
                 next_action_at=dt_util.utc_from_timestamp(self._session.pending_at) if self._session.pending_action is not None else None,

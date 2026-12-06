@@ -788,6 +788,9 @@
       'fallback_inputs': dict({
       }),
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Home Rules Decision',
+      'overview_heading': 'Off',
+      'overview_heading_tone': 'normal',
+      'overview_text': 'Auto disabled',
       'power_policy': 'solar_only',
       'reason': 'Solar above cool threshold',
       'target_temperature': 22.0,

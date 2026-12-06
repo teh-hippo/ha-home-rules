@@ -59,6 +59,8 @@ async def test_removed_last_evaluated_and_decision_attributes_excluded_from_reco
         live_state = hass.states.get("sensor.home_rules_decision")
         assert live_state is not None
         assert "reason" in live_state.attributes
+        assert "overview_heading" in live_state.attributes
+        assert "overview_text" in live_state.attributes
         assert "recent" not in live_state.attributes
 
         recorded = await hass.async_add_executor_job(
@@ -72,6 +74,8 @@ async def test_removed_last_evaluated_and_decision_attributes_excluded_from_reco
         assert len(states) >= 2
         for rec_state in states:
             assert "reason" not in rec_state.attributes
+            assert "overview_heading" not in rec_state.attributes
+            assert "overview_text" not in rec_state.attributes
             assert "control_mode" not in rec_state.attributes
             assert "recent" not in rec_state.attributes
 
@@ -90,14 +94,26 @@ async def test_timer_sensor_exposes_native_timestamp(hass, init_integration, fre
     assert hass.states.get("sensor.home_rules_timer_countdown").state == "unknown"
 
 
-async def test_comfort_sensor_uses_indoor_temperature_thresholds(hass, loaded_entry) -> None:
+async def test_dry_heading_reflects_the_observed_aircon_mode(hass, init_integration) -> None:
+    await init_integration(climate="dry")
+    decision = hass.states.get("sensor.home_rules_decision").attributes
+    assert (decision["overview_heading"], decision["overview_heading_tone"]) == ("Dry", "dry")
+
+
+async def test_comfort_sensor_uses_indoor_temperature_thresholds(hass, init_integration) -> None:
+    await init_integration(generation="1000")
     sensor = "sensor.home_rules_comfort"
     assert hass.states.get(sensor).state == "warm"
+    await hass.services.async_call("select", "select_option", {ATTR_ENTITY_ID: "select.home_rules_control_mode", "option": "automatic"}, blocking=True)
 
-    for temperature, expected in (("24", "comfortable"), ("22", "cool"), ("unavailable", "unknown")):
+    for temperature, expected, heading in (("24", "comfortable", "Comfy"), ("22", "cool", "Cool"), ("unavailable", "unknown", "Off")):
         hass.states.async_set("sensor.temperature", temperature, {"unit_of_measurement": "°C"})
         await hass.services.async_call("button", "press", {ATTR_ENTITY_ID: "button.home_rules_evaluate_now"}, blocking=True)
         assert hass.states.get(sensor).state == expected
+        decision = hass.states.get("sensor.home_rules_decision").attributes
+        assert decision["overview_heading"] == heading
+        if expected != "unknown":
+            assert decision["overview_text"] == ""
 
 
 @pytest.mark.parametrize(("button", "mode", "hours"), [("manual", "timer", 1), ("override", "override", 4)])
@@ -123,8 +139,17 @@ async def test_timed_cooling_buttons_use_restart_delay_and_preserve_deadline(has
     await hass.async_block_till_done()
     assert hass.states.get(climate.entity_id).state == "cool"
     assert hass.states.get(mode_sensor).state == mode
+    decision = hass.states.get("sensor.home_rules_decision").attributes
+    assert decision["overview_heading"] == "Cooling"
+    assert decision["overview_text"] == ("55m left" if mode == "timer" else "Override")
     deadline = FROZEN_TIME + timedelta(hours=hours)
     assert dt_util.parse_datetime(hass.states.get(timer).state) == deadline
+
+    if mode == "timer":
+        freezer.tick(timedelta(minutes=1, seconds=1))
+        async_fire_time_changed_exact(hass, dt_util.utcnow())
+        await hass.async_block_till_done()
+        assert hass.states.get("sensor.home_rules_decision").attributes["overview_text"] == "54m left"
 
     await hass.services.async_call("button", "press", press, blocking=True)
     assert await hass.config_entries.async_reload(entry.entry_id)

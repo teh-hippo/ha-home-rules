@@ -8,9 +8,6 @@ import pytest
 
 from custom_components.home_rules.rules import (
     ALLOWED_FAILURES,
-    R_ALREADY_COOLING,
-    R_ALREADY_DRYING,
-    R_AUTO_IDLE,
     R_BATTERY_ENGAGED,
     R_BATTERY_SOC_UNAVAILABLE,
     R_BELOW_COOL_SETPOINT,
@@ -80,15 +77,15 @@ def home(**overrides: object) -> HomeInput:
 @pytest.mark.parametrize(
     ("params", "overrides", "expected"),
     [
-        (PARAMS, {"have_solar": False}, TargetResult(None, R_NO_SOLAR, True)),
-        (PARAMS, {"generation": 5500}, TargetResult(OUT.COOL, R_SOLAR_COOL, True)),
-        (PARAMS, {"generation": 5500, "aircon_mode": AirconMode.COOL}, TargetResult(None, R_ALREADY_COOLING, False)),
-        (PARAMS, {"generation": 3500, "humidity": 66}, TargetResult(OUT.DRY, R_SOLAR_DRY, True)),
-        (PARAMS, {"generation": 3500, "humidity": 66, "aircon_mode": AirconMode.DRY}, TargetResult(None, R_ALREADY_DRYING, False)),
-        (replace(PARAMS, dry_mode_enabled=False), {"generation": 3500, "humidity": 66}, TargetResult(None, R_DRY_DISABLED, True)),
-        (PARAMS, {"generation": 3500, "humidity": 64}, TargetResult(None, R_HUMIDITY_TOO_LOW, True)),
-        (PARAMS, {"generation": 3499}, TargetResult(None, R_INSUFFICIENT_SOLAR, False)),
-        (PARAMS, {"generation": 3500, "humidity": None, "humidity_available": False}, TargetResult(None, R_HUMIDITY_UNAVAILABLE, True)),
+        (PARAMS, {"have_solar": False}, TargetResult(None, R_NO_SOLAR)),
+        (PARAMS, {"generation": 5500}, TargetResult(OUT.COOL, R_SOLAR_COOL)),
+        (PARAMS, {"generation": 5500, "aircon_mode": AirconMode.COOL}, TargetResult(None, R_SOLAR_COOL)),
+        (PARAMS, {"generation": 3500, "humidity": 66}, TargetResult(OUT.DRY, R_SOLAR_DRY)),
+        (PARAMS, {"generation": 3500, "humidity": 66, "aircon_mode": AirconMode.DRY}, TargetResult(None, R_SOLAR_DRY)),
+        (replace(PARAMS, dry_mode_enabled=False), {"generation": 3500, "humidity": 66}, TargetResult(None, R_DRY_DISABLED)),
+        (PARAMS, {"generation": 3500, "humidity": 64}, TargetResult(None, R_HUMIDITY_TOO_LOW)),
+        (PARAMS, {"generation": 3499}, TargetResult(None, R_INSUFFICIENT_SOLAR)),
+        (PARAMS, {"generation": 3500, "humidity": None, "humidity_available": False}, TargetResult(None, R_HUMIDITY_UNAVAILABLE)),
     ],
 )
 def test_target_mode(params: RuleParameters, overrides: dict[str, object], expected: TargetResult) -> None:
@@ -116,23 +113,22 @@ def test_current_state(overrides: dict[str, object], expected: HomeOutput) -> No
 
 
 @pytest.mark.parametrize(
-    ("overrides", "activation", "default", "expected"),
+    ("overrides", "solar_reason", "expected"),
     [
-        ({"cooling_enabled": False, "temperature": 20}, "activation", "default", R_COOLING_DISABLED),
-        ({"temperature": 22}, None, "default", R_BELOW_COOL_SETPOINT),
-        ({"temperature": 23.9}, None, "default", R_BELOW_THRESHOLD),
-        ({"temperature": 24}, R_SOLAR_COOL, "default", R_SOLAR_COOL),
-        ({"temperature": 24}, None, R_AUTO_IDLE, R_AUTO_IDLE),
-        ({"temperature": 24}, None, R_NO_CHANGE, R_NO_CHANGE),
-        ({"temperature": 24, "temperature_available": False}, None, "default", R_TEMPERATURE_UNAVAILABLE),
-        ({"temperature": 24, "only_cool_when_home": True, "someone_home": None}, None, "default", R_OCCUPANCY_UNAVAILABLE),
-        ({"temperature": 24, "only_cool_when_home": True, "someone_home": False}, None, "default", R_NO_ONE_HOME),
-        ({"temperature": 24, "battery_discharge": 1}, None, "default", R_BATTERY_ENGAGED),
-        ({"temperature": 24, "grid_usage": 1}, None, "default", R_GRID_TOO_HIGH),
+        ({"cooling_enabled": False, "temperature": 20}, R_SOLAR_COOL, R_COOLING_DISABLED),
+        ({"temperature": 22}, R_SOLAR_COOL, R_BELOW_COOL_SETPOINT),
+        ({"temperature": 23.9}, R_SOLAR_COOL, R_BELOW_THRESHOLD),
+        ({"temperature": 24}, R_SOLAR_COOL, R_SOLAR_COOL),
+        ({"temperature": 24}, R_INSUFFICIENT_SOLAR, R_INSUFFICIENT_SOLAR),
+        ({"temperature": 24, "temperature_available": False}, R_SOLAR_COOL, R_TEMPERATURE_UNAVAILABLE),
+        ({"temperature": 24, "only_cool_when_home": True, "someone_home": None}, R_SOLAR_COOL, R_OCCUPANCY_UNAVAILABLE),
+        ({"temperature": 24, "only_cool_when_home": True, "someone_home": False}, R_SOLAR_COOL, R_NO_ONE_HOME),
+        ({"temperature": 24, "battery_discharge": 1}, R_SOLAR_COOL, R_BATTERY_ENGAGED),
+        ({"temperature": 24, "grid_usage": 1}, R_SOLAR_COOL, R_GRID_TOO_HIGH),
     ],
 )
-def test_idle_reason(overrides: dict[str, object], activation: str | None, default: str, expected: str) -> None:
-    assert _idle_reason(PARAMS, home(**overrides), activation, default) == expected
+def test_idle_reason(overrides: dict[str, object], solar_reason: str, expected: str) -> None:
+    assert _idle_reason(PARAMS, home(**overrides), solar_reason) == expected
 
 
 @pytest.mark.parametrize(
@@ -143,8 +139,8 @@ def test_idle_reason(overrides: dict[str, object], activation: str | None, defau
         (CachedState(last=OUT.COOL), {"enabled": False}, AdjustResult(OUT.DISABLED, R_DISABLED)),
         (CachedState(), {"aircon_mode": AirconMode.UNKNOWN}, AdjustResult(OUT.NO_CHANGE, R_UNKNOWN_MODE)),
         (CachedState(last=OUT.TIMER), {}, AdjustResult(OUT.RESET, R_TIMER_EXPIRED)),
-        (CachedState(last=OUT.TIMER), {"timer": True}, AdjustResult(OUT.NO_CHANGE, R_NO_CHANGE)),
-        (CachedState(), {"generation": 2000}, AdjustResult(OUT.NO_CHANGE, R_NO_CHANGE)),
+        (CachedState(last=OUT.TIMER), {"timer": True}, AdjustResult(OUT.NO_CHANGE, R_INSUFFICIENT_SOLAR)),
+        (CachedState(), {"generation": 2000}, AdjustResult(OUT.NO_CHANGE, R_INSUFFICIENT_SOLAR)),
         (CachedState(), {"have_solar": False}, AdjustResult(OUT.NO_CHANGE, R_NO_SOLAR)),
     ],
 )
@@ -196,8 +192,10 @@ def test_reactivation_delay_preserves_deadline_and_pending_action() -> None:
     [
         ({"aircon_mode": AirconMode.COOL, "auto": True, "generation": 5500, "grid_usage": 100}, 0, OUT.NO_CHANGE, R_GRID_TOLERATED),
         ({"aircon_mode": AirconMode.COOL, "auto": True, "generation": 2000, "grid_usage": 100}, 1, OUT.OFF, R_GRID_TOO_HIGH),
-        ({"aircon_mode": AirconMode.DRY, "auto": True, "generation": 6000, "humidity": 60, "grid_usage": 100}, 0, OUT.COOL, R_SOLAR_COOL),
-        ({"aircon_mode": AirconMode.COOL, "auto": True, "generation": 6000}, 5, OUT.NO_CHANGE, R_NO_CHANGE),
+        ({"aircon_mode": AirconMode.DRY, "auto": True, "generation": 6000, "humidity": 60, "grid_usage": 100}, 0, OUT.COOL, R_GRID_TOLERATED),
+        ({"aircon_mode": AirconMode.COOL, "auto": True, "generation": 6000}, 5, OUT.NO_CHANGE, R_SOLAR_COOL),
+        ({"aircon_mode": AirconMode.DRY, "auto": True, "generation": 3500, "humidity_available": False}, 5, OUT.NO_CHANGE, R_SOLAR_DRY),
+        ({"aircon_mode": AirconMode.COOL, "auto": True, "generation": 2000}, 5, OUT.NO_CHANGE, R_NO_CHANGE),
     ],
 )
 def test_running_policy(overrides: dict[str, object], initial_tolerance: int, expected: HomeOutput, reason: str) -> None:
@@ -252,7 +250,7 @@ def test_solar_recovery_requires_sustained_free_power() -> None:
 @pytest.mark.parametrize(
     ("overrides", "state", "expected"),
     [
-        ({"aircon_mode": AirconMode.COOL, "timer": True}, CachedState(), AdjustResult(OUT.NO_CHANGE, R_NO_CHANGE)),
+        ({"aircon_mode": AirconMode.COOL, "timer": True}, CachedState(), AdjustResult(OUT.NO_CHANGE, R_MANUAL)),
         ({"aircon_mode": AirconMode.COOL, "timer": False}, CachedState(last=OUT.TIMER), AdjustResult(OUT.OFF, R_TIMER_EXPIRED)),
         ({"aircon_mode": AirconMode.COOL, "timer": False}, CachedState(), AdjustResult(OUT.TIMER, R_MANUAL)),
         ({"aircon_mode": AirconMode.FAN_ONLY, "grid_usage": 100}, CachedState(), AdjustResult(OUT.TIMER, R_MANUAL)),
@@ -336,7 +334,7 @@ def test_invalid_temperature_range_blocks_start(start: float) -> None:
         ({"prioritise_battery": True, "battery_soc": 50, "have_solar": False, "generation": 0, "temperature": 25}, AdjustResult(OUT.NO_CHANGE, R_NO_SOLAR), R_NO_SOLAR),
         (
             {"prioritise_battery": True, "battery_soc": 80, "aircon_mode": AirconMode.COOL, "auto": True, "generation": 6000, "temperature": 25},
-            AdjustResult(OUT.NO_CHANGE, R_NO_CHANGE),
+            AdjustResult(OUT.NO_CHANGE, R_SOLAR_COOL),
             None,
         ),
     ],
@@ -378,7 +376,7 @@ def test_manual_heat_timer_arm_hold_expire_rearm() -> None:
     heat = home(aircon_mode=AirconMode.HEAT, have_solar=True, generation=2016)
     assert adjust(PARAMS, heat, state) == AdjustResult(OUT.TIMER, R_MANUAL)
     apply_adjustment(state, OUT.ON, OUT.TIMER)
-    assert adjust(PARAMS, replace(heat, timer=True), state) == AdjustResult(OUT.NO_CHANGE, R_NO_CHANGE)
+    assert adjust(PARAMS, replace(heat, timer=True), state) == AdjustResult(OUT.NO_CHANGE, R_MANUAL)
     assert adjust(PARAMS, heat, state) == AdjustResult(OUT.OFF, R_TIMER_EXPIRED)
     apply_adjustment(state, OUT.ON, OUT.OFF)
     assert adjust(PARAMS, heat, state) == AdjustResult(OUT.TIMER, R_MANUAL)

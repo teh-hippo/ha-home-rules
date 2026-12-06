@@ -351,6 +351,27 @@ async def test_high_frequency_generation_updates_keep_full_smoothing_window_and_
     assert hass.states.get("binary_sensor.home_rules_auto_mode").state == "off"
 
 
+async def test_overview_shows_solar_blocker_before_restart_delay(hass, init_integration, freezer) -> None:
+    from custom_components.home_rules.const import CONF_SMOOTHING_WINDOW
+    from custom_components.home_rules.rules import R_REACTIVATE_WAIT
+
+    freezer.move_to(FROZEN_TIME)
+    entry = await init_integration(climate="off", generation="1000", temperature="27", options={CONF_SMOOTHING_WINDOW: 0})
+    await hass.services.async_call("select", "select_option", {"entity_id": "select.home_rules_control_mode", "option": "automatic"}, blocking=True)
+    entry.runtime_data._session.reactivate_at = (FROZEN_TIME + timedelta(minutes=5)).timestamp()
+    evaluate = {"entity_id": "button.home_rules_evaluate_now"}
+    await hass.services.async_call("button", "press", evaluate, blocking=True)
+    attrs = hass.states.get("sensor.home_rules_decision").attributes
+    assert attrs["reason"] == R_REACTIVATE_WAIT
+    assert (attrs["overview_heading"], attrs["overview_text"]) == ("Too warm", "Waiting for solar.")
+    assert attrs["overview_heading_tone"] == "warm"
+
+    hass.states.async_set("sensor.generation", "6000", {"unit_of_measurement": "W"})
+    await hass.services.async_call("button", "press", evaluate, blocking=True)
+    attrs = hass.states.get("sensor.home_rules_decision").attributes
+    assert attrs["overview_text"] == "Restart delay."
+
+
 async def test_prioritise_battery_latches_for_day_and_resets_on_toggle_or_next_day(hass, init_integration, register_mobile_app, freezer) -> None:
     from custom_components.home_rules.const import CONF_BATTERY_SOC_ENTITY_ID, CONF_FULL_STATUS_NOTIFICATION_SERVICES, CONF_SMOOTHING_WINDOW
 
@@ -378,12 +399,15 @@ async def test_prioritise_battery_latches_for_day_and_resets_on_toggle_or_next_d
 
     assert not set_mode_calls
     assert hass.states.get("sensor.home_rules_decision").attributes["reason"] == "Prioritising battery charging"
+    assert hass.states.get("sensor.home_rules_decision").attributes["overview_text"] == "Battery charging.\nCooling on hold."
+    assert hass.states.get("sensor.home_rules_decision").attributes["overview_heading"] == "Too warm"
     assert notify_calls[-1].data["message"] == "Turn on aircon for 1 hr · Prioritising battery charging"
 
     # Hitting 100% latches today and triggers cooling immediately via the SoC listener.
     hass.states.async_set("sensor.battery_soc", "100", {"unit_of_measurement": "%"})
     await hass.async_block_till_done()
     assert [c.data["hvac_mode"] for c in set_mode_calls] == ["cool"]
+    assert "Cooling on hold." not in hass.states.get("sensor.home_rules_decision").attributes["overview_text"]
 
     # After dipping below 100% and reloading later the same day (past cooldown), cooling stays unlocked.
     set_mode_calls.clear()

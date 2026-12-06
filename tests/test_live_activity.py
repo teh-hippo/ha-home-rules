@@ -33,6 +33,33 @@ def _load_core_prepare(monkeypatch: Any) -> Any:
     return prepare_live_activity_remote_push
 
 
+async def test_solar_cooling_keeps_same_decision_without_a_second_start(hass, init_integration, virtual_climates, register_mobile_app) -> None:
+    from custom_components.home_rules.rules import R_SOLAR_COOL
+
+    register_mobile_app("mobile_app_test")
+    calls = async_mock_service(hass, "notify", "mobile_app_test")
+    (climate,) = await virtual_climates()
+    await init_integration(climate_entity=climate.entity_id, generation="6000", temperature="28", options=_opts())
+    await hass.services.async_call("select", "select_option", {"entity_id": "select.home_rules_control_mode", "option": "automatic"}, blocking=True)
+    evaluate = {"entity_id": "button.home_rules_evaluate_now"}
+    await hass.services.async_call("button", "press", evaluate, blocking=True)
+    assert hass.states.get(climate.entity_id).state == "cool"
+    decision = hass.states.get("sensor.home_rules_decision")
+    assert decision.attributes["reason"] == R_SOLAR_COOL
+    assert decision.attributes["overview_heading"] == "Cooling"
+    assert decision.attributes["overview_heading_tone"] == "cooling"
+    assert decision.attributes["overview_text"] == "Auto"
+    sent = len(calls)
+    assert sent > 0
+
+    await hass.services.async_call("button", "press", evaluate, blocking=True)
+    decision = hass.states.get("sensor.home_rules_decision")
+    assert decision.attributes["reason"] == R_SOLAR_COOL
+    assert decision.attributes["overview_text"] == "Auto"
+    assert hass.states.get("sensor.home_rules_action").state == "no_change"
+    assert len(calls) == sent
+
+
 async def test_override_takes_over_auto_and_ends_at_ideal_even_with_maintain(hass, init_integration, virtual_climates, register_mobile_app, freezer) -> None:
     from custom_components.home_rules.const import CONF_BATTERY_SOC_ENTITY_ID, NOTIFICATION_TAG_TIMER
 

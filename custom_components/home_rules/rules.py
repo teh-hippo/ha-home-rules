@@ -14,8 +14,6 @@ R_SOLAR_COOL = "Solar above cool threshold"
 R_SOLAR_DRY = "Solar above dry threshold"
 R_DRY_DISABLED = "Dry mode disabled"
 R_HUMIDITY_TOO_LOW = "Humidity too low for dry mode"
-R_ALREADY_COOLING = "Already cooling on solar"
-R_ALREADY_DRYING = "Already drying on solar"
 R_GRID_TOLERATED = "Grid usage tolerated"
 R_GRID_TOO_HIGH = "Grid usage too high"
 R_REACTIVATE_WAIT = "Waiting reactivate delay"
@@ -26,7 +24,6 @@ R_TIMER_EXPIRED = "Timer expired"
 R_OVERRIDE = "Override"
 R_MANUAL = "Manual"
 R_MANUAL_SOLAR_CHARGING = "No one home; prioritising solar battery charging"
-R_AUTO_IDLE = "Auto idle"
 R_NO_CHANGE = "No change"
 R_COOLING_DISABLED = "Cooling disabled"
 R_BELOW_COOL_SETPOINT = "Temperature below ideal temperature"
@@ -71,6 +68,12 @@ class Comfort(StrEnum):
     COOL = "cool"
     COMFORTABLE = "comfortable"
     WARM = "warm"
+
+
+def classify_comfort(temperature: float, ideal: float, threshold: float) -> Comfort:
+    if temperature <= ideal:
+        return Comfort.COOL
+    return Comfort.COMFORTABLE if temperature <= threshold else Comfort.WARM
 
 
 @dataclass
@@ -124,9 +127,7 @@ class RuleParameters:
     def indoor_comfort(self, home: HomeInput) -> Comfort | None:
         if not home.temperature_available or home.temperature is None:
             return None
-        if home.temperature <= self.temperature_cool:
-            return Comfort.COOL
-        return Comfort.COMFORTABLE if home.temperature <= self.temperature_threshold else Comfort.WARM
+        return classify_comfort(home.temperature, self.temperature_cool, self.temperature_threshold)
 
 
 @dataclass
@@ -178,25 +179,24 @@ class AdjustResult(NamedTuple):
 class TargetResult(NamedTuple):
     output: HomeOutput | None
     reason: str
-    is_actionable: bool
 
 
 def _evaluate_target_mode(config: RuleParameters, h: HomeInput) -> TargetResult:
     if not h.have_solar:
-        return TargetResult(None, R_NO_SOLAR, True)
+        return TargetResult(None, R_NO_SOLAR)
     if h.generation >= config.generation_cool_threshold:
-        return TargetResult(HomeOutput.COOL, R_SOLAR_COOL, True) if h.aircon_mode != AirconMode.COOL else TargetResult(None, R_ALREADY_COOLING, False)
+        return TargetResult(None if h.aircon_mode is AirconMode.COOL else HomeOutput.COOL, R_SOLAR_COOL)
     if h.generation >= config.generation_dry_threshold:
         if not config.dry_mode_enabled:
-            return TargetResult(None, R_DRY_DISABLED, True)
-        if h.aircon_mode == AirconMode.DRY:
-            return TargetResult(None, R_ALREADY_DRYING, False)
+            return TargetResult(None, R_DRY_DISABLED)
+        if h.aircon_mode is AirconMode.DRY:
+            return TargetResult(None, R_SOLAR_DRY)
         if not h.humidity_available or h.humidity is None:
-            return TargetResult(None, R_HUMIDITY_UNAVAILABLE, True)
+            return TargetResult(None, R_HUMIDITY_UNAVAILABLE)
         if h.humidity < config.dry_mode_humidity_cutoff:
-            return TargetResult(None, R_HUMIDITY_TOO_LOW, True)
-        return TargetResult(HomeOutput.DRY, R_SOLAR_DRY, True)
-    return TargetResult(None, R_INSUFFICIENT_SOLAR, False)
+            return TargetResult(None, R_HUMIDITY_TOO_LOW)
+        return TargetResult(HomeOutput.DRY, R_SOLAR_DRY)
+    return TargetResult(None, R_INSUFFICIENT_SOLAR)
 
 
 def current_state(home: HomeInput) -> HomeOutput:
@@ -217,7 +217,7 @@ def _battery_priority_reason(h: HomeInput) -> str | None:
     return R_PRIORITISE_BATTERY if h.battery_soc < 100 else None
 
 
-def _idle_reason(config: RuleParameters, h: HomeInput, activation: str | None, default: str) -> str:
+def _idle_reason(config: RuleParameters, h: HomeInput, solar_reason: str) -> str:
     if not h.cooling_enabled:
         return R_COOLING_DISABLED
     if not config.temperature_range_valid:
@@ -238,7 +238,7 @@ def _idle_reason(config: RuleParameters, h: HomeInput, activation: str | None, d
         return R_BELOW_THRESHOLD
     if h.have_solar and (battery_reason := _battery_priority_reason(h)) is not None:
         return battery_reason
-    return activation or default
+    return solar_reason
 
 
 def cooling_blocked_reason(config: RuleParameters, h: HomeInput) -> str | None:
@@ -255,7 +255,7 @@ def cooling_blocked_reason(config: RuleParameters, h: HomeInput) -> str | None:
     target = _evaluate_target_mode(config, h)
     if h.battery_discharge <= 0 and h.grid_usage <= 0 and target.output is not None and _battery_priority_reason(h) is None:
         return None
-    return _idle_reason(config, h, target.reason, R_INSUFFICIENT_SOLAR)
+    return _idle_reason(config, h, target.reason)
 
 
 def _stop(config: RuleParameters, home: HomeInput, state: CachedState, reason: str, *, immediate: bool = False) -> AdjustResult:
@@ -336,7 +336,7 @@ def adjust(config: RuleParameters, h: HomeInput, state: CachedState) -> AdjustRe
             and h.battery_soc < 100
         ):
             return _stop(config, h, state, R_MANUAL_SOLAR_CHARGING)
-        return AdjustResult(HomeOutput.NO_CHANGE, R_NO_CHANGE)
+        return AdjustResult(HomeOutput.NO_CHANGE, R_MANUAL)
 
     if auto_running:
         if not h.cooling_enabled:
@@ -374,7 +374,6 @@ def adjust(config: RuleParameters, h: HomeInput, state: CachedState) -> AdjustRe
             return AdjustResult(target.output, target.reason)
         return _stop(config, h, state, R_DRY_DISABLED)
 
-    activation = target.reason if target.is_actionable else None
     if auto_running and h.only_cool_when_home:
         if h.someone_home is None:
             return _stop(config, h, state, R_OCCUPANCY_UNAVAILABLE)
@@ -383,11 +382,9 @@ def adjust(config: RuleParameters, h: HomeInput, state: CachedState) -> AdjustRe
 
     if h.aircon_mode is AirconMode.OFF:
         state.tolerated = 0
-        if h.auto:
-            return AdjustResult(HomeOutput.OFF, _idle_reason(config, h, activation, R_AUTO_IDLE))
-        if state.last is HomeOutput.TIMER and not h.timer:
+        if not h.auto and state.last is HomeOutput.TIMER and not h.timer:
             return AdjustResult(HomeOutput.RESET, R_TIMER_EXPIRED)
-        return AdjustResult(HomeOutput.NO_CHANGE, _idle_reason(config, h, activation, R_NO_CHANGE))
+        return AdjustResult(HomeOutput.OFF if h.auto else HomeOutput.NO_CHANGE, _idle_reason(config, h, target.reason))
 
     if (run_on := _solar_run_on(config, h, state)) is not None:
         return run_on
@@ -398,7 +395,7 @@ def adjust(config: RuleParameters, h: HomeInput, state: CachedState) -> AdjustRe
         state.tolerated += 1
         if state.tolerated < config.grid_usage_delay:
             if target.output is not None and h.temperature_available and h.battery_discharge <= 0:
-                return AdjustResult(target.output, target.reason)
+                return AdjustResult(target.output, tol_reason)
             return AdjustResult(HomeOutput.NO_CHANGE, tol_reason)
         return _stop(config, h, state, R_BATTERY_ENGAGED if h.battery_discharge > 0 else R_GRID_TOO_HIGH)
 
@@ -407,7 +404,7 @@ def adjust(config: RuleParameters, h: HomeInput, state: CachedState) -> AdjustRe
         return AdjustResult(HomeOutput.NO_CHANGE, R_TEMPERATURE_UNAVAILABLE)
     if target.output is not None:
         return AdjustResult(target.output, target.reason)
-    return AdjustResult(HomeOutput.NO_CHANGE, activation or R_NO_CHANGE)
+    return AdjustResult(HomeOutput.NO_CHANGE, R_NO_CHANGE if target.reason == R_INSUFFICIENT_SOLAR else target.reason)
 
 
 def apply_adjustment(session: CachedState, current: HomeOutput, adjustment: HomeOutput) -> bool:
