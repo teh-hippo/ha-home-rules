@@ -138,7 +138,6 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         self._completed_at: datetime | None = None
         self._completed_run_id: str | None = None
         self._completion_stop_reason = "Turned off manually"
-        self._manual_comfort_armed = self._manual_comfort_reached = False
         self._automatic_setpoint: float | None = None
         self._adjusted_setpoint: float | None = None
         self._observed_setpoint: float | None = None
@@ -365,8 +364,6 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         self._stop_intent = dict(stored["stop_intent"]) if isinstance(stored.get("stop_intent"), dict) else None
         self._completed_run_id = stored.get("completed_run_id")
         self._completion_stop_reason = str(stored.get("completion_stop_reason", "Turned off manually"))
-        self._manual_comfort_armed = bool(stored.get("manual_comfort_armed", False))
-        self._manual_comfort_reached = bool(stored.get("manual_comfort_reached", False))
         self._notifications.restore(stored)
         self._automatic_setpoint = self._valid_setpoint(stored.get("automatic_setpoint"))
         self._adjusted_setpoint = self._valid_setpoint(stored.get("adjusted_setpoint"))
@@ -430,7 +427,6 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             return
         self._observed_aircon_running, self._aircon_run_started_at = True, started_at
         self._stop_intent = self._completed_at = self._completed_run_id = None
-        self._manual_comfort_armed = self._manual_comfort_reached = False
 
     def _record_observed_stop(self, stopped_at: datetime) -> None:
         if not self._observed_aircon_running:
@@ -440,7 +436,7 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         if run_id is not None:
             self._completed_at, self._completed_run_id = stopped_at, run_id
             self._completion_stop_reason = str(intent["reason"]) if intent is not None else "Turned off manually"
-        self._observed_aircon_running = self._manual_comfort_armed = self._manual_comfort_reached = False
+        self._observed_aircon_running = False
         self._aircon_run_started_at = self._stop_intent = None
 
     def _reconcile_observed_aircon(self, home: HomeInput) -> None:
@@ -786,7 +782,6 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             if activity_home.aircon_mode is AirconMode.OFF:
                 timer = None
             activity_home = replace(activity_home, timed_run=self._timed_run)
-            self._update_manual_comfort(activity_home, timer)
             await self._notifications.sync_live_activity(activity_home, timer)
 
             mode = (self._timed_run or HomeOutput.TIMER) if timer is not None and home.enabled else self._session.last or current
@@ -896,14 +891,6 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         self._reset_target_tracking()
         return replace(home, auto=False, timer=True, timer_expired=False, automatic_target_temperature=None, timed_run=run)
 
-    def _update_manual_comfort(self, home: HomeInput, timer: datetime | None) -> None:
-        if timer is None or home.timed_run is HomeOutput.OVERRIDE or self.control_mode is not c.ControlMode.AUTOMATIC or not home.temperature_available or home.temperature is None:
-            return
-        if home.temperature > self.parameters.temperature_threshold:
-            self._manual_comfort_armed = True
-        elif self._manual_comfort_armed:
-            self._manual_comfort_reached = True
-
     def _sync_on_startup(self, current: HomeOutput, home: HomeInput) -> None:
         if (
             home.aircon_mode is AirconMode.OFF
@@ -1007,8 +994,6 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             "stop_intent": self._stop_intent,
             "completed_run_id": self._completed_run_id,
             "completion_stop_reason": self._completion_stop_reason,
-            "manual_comfort_armed": self._manual_comfort_armed,
-            "manual_comfort_reached": self._manual_comfort_reached,
             "automatic_setpoint": self._automatic_setpoint,
             "adjusted_setpoint": self._adjusted_setpoint,
             "parameters": dict(self._parameters),

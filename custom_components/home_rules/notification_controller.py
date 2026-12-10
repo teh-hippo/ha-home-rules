@@ -26,7 +26,6 @@ class ActivityCandidate:
     kind: str
     episode: str
     payload: dict[str, Any]
-    alert_key: str | None = None
     required_run_id: str | None = None
 
 
@@ -41,7 +40,6 @@ class LiveActivityState:
     start_attempts: int = 0
     token_seen: bool = False
     token_expires_at: float = 0.0
-    comfort_alert_attempted: str | None = None
     dismissed_episodes: list[str] = field(default_factory=list)
 
 
@@ -92,7 +90,6 @@ class NotificationController:
                     start_attempts=int(raw.get("start_attempts", 0)),
                     token_seen=bool(raw.get("token_seen", False)),
                     token_expires_at=float(raw.get("token_expires_at", 0)),
-                    comfort_alert_attempted=raw.get("comfort_alert_attempted"),
                     dismissed_episodes=[str(ep) for ep in raw.get("dismissed_episodes", [])],
                 )
             except TypeError, ValueError:
@@ -211,52 +208,53 @@ class NotificationController:
                             "#FB8C00",
                             0.85,
                             chronometer=coord._session.pending_at,
+                            duration=coord.parameters.reactivate_delay * 60.0,
+                            now=now,
                         ),
                     )
                 )
             elif timer is not None:
                 override = home.timed_run is HomeOutput.OVERRIDE
-                reached = coord._manual_comfort_reached
-                manual_title = f"Manual {mode_title.lower()}"
-                title = "Override" if override else "Home Comfort" if shade_active else (f"{manual_title} · Comfortable" if reached else manual_title)
                 off_by = dt_util.as_local(timer).strftime("%H:%M")
                 message = f"Override · off at {coord.parameters.temperature_cool:g}°C or by {off_by}" if override else f"Off by {off_by}"
                 deadline = timer.timestamp()
-                payload = self._payload(
-                    title,
-                    f"{message}{shade_suffix}",
-                    metrics,
-                    "mdi:home-thermometer" if shade_active and not override else "mdi:air-conditioner",
-                    "#F44336" if override else "#4CAF50" if reached else "#F9A825",
-                    0.9,
-                    chronometer=deadline,
-                )
                 if override:
-                    duration = c.OVERRIDE_DURATION_SECONDS
-                    elapsed = max(0, min(duration, int(now - (deadline - duration))))
-                    payload["data"].update(progress=elapsed, progress_max=duration, progress_bar_direction="decreasing")
+                    duration = float(c.OVERRIDE_DURATION_SECONDS)
+                elif coord._aircon_run_started_at is not None and deadline > coord._aircon_run_started_at.timestamp():
+                    duration = deadline - coord._aircon_run_started_at.timestamp()
+                else:
+                    duration = coord._aircon_timer_duration().total_seconds()
                 candidates.append(
                     ActivityCandidate(
                         "aircon",
                         run_id,
-                        payload,
-                        alert_key=f"comfort:{run_id}" if reached and not override else None,
+                        self._payload(
+                            "Override" if override else "Timer",
+                            f"{message}{shade_suffix}",
+                            metrics,
+                            "mdi:air-conditioner",
+                            "#F44336" if override else "#F9A825",
+                            0.9,
+                            chronometer=deadline,
+                            duration=duration,
+                            now=now,
+                        ),
                     )
                 )
             else:
                 target = home.automatic_target_temperature or coord.parameters.temperature_cool
                 stop = f"Off: {target:g}°" if coord.stop_at_comfort_temperature else "Until"
                 energy = " / solar loss" if coord.power_policy is c.PowerPolicy.SOLAR_ONLY else " / energy policy"
-                colour = "#F9A825" if shade_active else ("#26A69A" if home.aircon_mode is AirconMode.DRY else "#03A9F4")
+                colour = "#26A69A" if home.aircon_mode is AirconMode.DRY else "#03A9F4"
                 candidates.append(
                     ActivityCandidate(
                         "aircon",
                         run_id,
                         self._payload(
-                            "Home Comfort" if shade_active else mode_title,
+                            mode_title,
                             f"{stop}{energy}{shade_suffix}",
                             metrics,
-                            "mdi:home-thermometer" if shade_active else "mdi:air-conditioner",
+                            "mdi:air-conditioner",
                             colour,
                             0.8,
                         ),
@@ -279,6 +277,8 @@ class NotificationController:
                             "#FB8C00",
                             0.85,
                             chronometer=coord._session.pending_at,
+                            duration=coord.parameters.reactivate_delay * 60.0,
+                            now=now,
                         ),
                     )
                 )
@@ -474,32 +474,26 @@ class NotificationController:
             await self.coordinator._save_state()
 
     async def _update_candidate(self, service: str, state: LiveActivityState, candidate: ActivityCandidate, now: float) -> None:
-        alert_due = candidate.alert_key is not None and candidate.alert_key != state.comfort_alert_attempted
         discrete_changed = self._without_metrics(candidate.payload) != self._without_metrics(state.attempted_payload)
-        skip_send = (candidate.payload == state.attempted_payload and not alert_due) or (
-            not discrete_changed and not alert_due and now - state.last_attempted_at < self._metric_interval()
-        )
+        skip_send = candidate.payload == state.attempted_payload or (not discrete_changed and now - state.last_attempted_at < self._metric_interval())
         if skip_send:
             if (state.kind, state.episode) != (candidate.kind, candidate.episode):
                 state.kind, state.episode = candidate.kind, candidate.episode
                 self.coordinator._schedule_save()
             return
-        if await self._send_candidate(service, state, candidate, start=False, alert=alert_due):
+        if await self._send_candidate(service, state, candidate, start=False):
             state.last_attempted_at = now
             self.coordinator._schedule_save()
 
-    async def _send_candidate(self, service: str, state: LiveActivityState, candidate: ActivityCandidate, *, start: bool, alert: bool = False) -> bool:
-        alert = alert or (start and candidate.alert_key is not None and candidate.alert_key != state.comfort_alert_attempted)
+    async def _send_candidate(self, service: str, state: LiveActivityState, candidate: ActivityCandidate, *, start: bool) -> bool:
         payload = deepcopy(candidate.payload)
-        payload["data"]["silent"] = not (start or alert)
+        payload["data"]["silent"] = not start
         sent = await self.send(payload, service)
         if sent:
             state.kind = candidate.kind
             state.episode = candidate.episode
             state.phase = "starting" if start else ("completed" if candidate.kind == "completed" else "active")
             state.attempted_payload = deepcopy(candidate.payload)
-            if alert and candidate.alert_key:
-                state.comfort_alert_attempted = candidate.alert_key
         self._record_dispatch(service, "start" if start else "update", candidate.kind, sent)
         return sent
 
@@ -590,6 +584,8 @@ class NotificationController:
         relevance: float,
         *,
         chronometer: float | None = None,
+        duration: float | None = None,
+        now: float = 0.0,
         url: str | None = None,
     ) -> dict[str, Any]:
         data: dict[str, Any] = {
@@ -602,6 +598,10 @@ class NotificationController:
         }
         if chronometer is not None:
             data |= {"chronometer": True, "when": int(chronometer), "when_relative": False}
+            if duration is not None and duration > 0:
+                dur = max(1, int(round(duration)))
+                elapsed = max(0, min(dur, int(now - (chronometer - dur))))
+                data |= {"progress": elapsed, "progress_max": dur, "progress_bar_direction": "decreasing"}
         if url is not None:
             data["url"] = url
         return {"title": title, "message": message, "data": data}

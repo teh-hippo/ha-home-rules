@@ -289,29 +289,51 @@ async def test_warm_prompt_while_home_blocked_url_arrival_and_departure_clear(ha
     assert calls[-1].data["message"] == "clear_notification"
 
 
-async def test_manual_comfort_milestone_fires_once_and_completion_clears_when_sensors_fail(hass, init_integration, register_mobile_app, freezer) -> None:
-    from custom_components.home_rules.const import NOTIFICATION_TAG_TIMER
+async def test_timer_keeps_yellow_title_draining_progress_and_completion_clears_when_sensors_fail(hass, init_integration, register_mobile_app, freezer) -> None:
+    from custom_components.home_rules.const import (
+        CONF_SHADE_AFTERNOON_COVER_ENTITY_ID,
+        CONF_SHADE_MORNING_COVER_ENTITY_ID,
+        NOTIFICATION_TAG_TIMER,
+    )
 
     register_mobile_app("mobile_app_test")
     calls = async_mock_service(hass, "notify", "mobile_app_test")
-    await init_integration(climate="cool", generation="0", temperature="26", options=_opts())
+    hass.states.async_set("sun.sun", "above_horizon", {"azimuth": 80, "elevation": 50, "rising": True})
+    hass.states.async_set("cover.verandah", "open", {"current_position": 100, "friendly_name": "Verandah"})
+    hass.states.async_set("cover.backyard", "open", {"current_position": 100, "friendly_name": "Backyard"})
+    hass.states.async_set("zone.home", "1")
+    entry = await init_integration(
+        climate="cool",
+        generation="0",
+        temperature="26",
+        options=_opts()
+        | {
+            CONF_SHADE_MORNING_COVER_ENTITY_ID: "cover.verandah",
+            CONF_SHADE_AFTERNOON_COVER_ENTITY_ID: "cover.backyard",
+        },
+    )
     await hass.services.async_call("select", "select_option", {"entity_id": "select.home_rules_control_mode", "option": "automatic"}, blocking=True)
-    await hass.services.async_call("button", "press", {"entity_id": "button.home_rules_evaluate_now"}, blocking=True)
-    assert len(calls) == 1
-    assert calls[-1].data["title"] == "Manual cooling"
-
-    # Token arrives, room drops to comfort threshold -> one non-silent milestone ping, then silent updates.
+    entry.runtime_data._shade.manual_overrides["cover.verandah"] = "morning"
+    await hass.services.async_call("switch", "turn_on", {"entity_id": "switch.home_rules_automatic_sun_shading"}, blocking=True)
     hass.data["mobile_app"]["live_activity_tokens"]["wh-1"] = {NOTIFICATION_TAG_TIMER: {"token": "tok", "expires_at": (dt_util.utcnow() + timedelta(hours=8)).timestamp()}}
-    hass.states.async_set("sensor.temperature", "23.5", {"unit_of_measurement": "°C"})
     await hass.services.async_call("button", "press", {"entity_id": "button.home_rules_evaluate_now"}, blocking=True)
-    assert calls[-1].data["title"] == "Manual cooling · Comfortable"
-    assert calls[-1].data["data"]["silent"] is False
+    assert calls[-1].data["title"] == "Timer"
+    assert calls[-1].data["data"]["notification_icon"] == "mdi:air-conditioner"
+    assert calls[-1].data["data"]["notification_icon_color"] == "#F9A825"
+    assert calls[-1].data["data"]["progress"] == 0
+    assert calls[-1].data["data"]["progress_max"] == 3600
+    assert calls[-1].data["data"]["progress_bar_direction"] == "decreasing"
+    assert "Recommend: Close the verandah curtain" in calls[-1].data["message"]
 
-    freezer.tick(timedelta(minutes=5))
+    # Room cools below comfort threshold -> stays 'Timer' in yellow, silent metric/progress update after interval.
+    freezer.tick(timedelta(minutes=15))
     hass.states.async_set("sensor.temperature", "23.0", {"unit_of_measurement": "°C"})
     await hass.services.async_call("button", "press", {"entity_id": "button.home_rules_evaluate_now"}, blocking=True)
-    last_data = calls[-1].data["data"]
-    assert last_data["silent"] is True
+    last_call = calls[-1].data
+    assert last_call["title"] == "Timer"
+    assert last_call["data"]["notification_icon_color"] == "#F9A825"
+    assert last_call["data"]["silent"] is True
+    assert (last_call["data"]["progress"], last_call["data"]["progress_max"]) == (900, 3600)
 
     # Stop aircon, break climate + temperature sensors, then after 5 min expiry still clears cleanly.
     hass.states.async_set("climate.test", "off")

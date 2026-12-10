@@ -16,7 +16,7 @@ Solar-aware aircon and shade automation for Home Assistant.
 - Separates **Control Mode** (`Disabled`, `Monitor`, `Automatic`) from the automatic power policy.
 - Uses solar, battery, grid, temperature, humidity, and occupancy inputs to explain every decision.
 - Runs an internal aircon timer without a separate `timer.*` helper.
-- Projects aircon, pending action, manual comfort, warm-house prompt, and shade status into one Home Assistant Live Activity.
+- Projects aircon, pending action, warm-house prompt, and shade status into one Home Assistant Live Activity.
 - Recovers Live Activities, timers, observed run ownership, and stop intent across Home Assistant restarts.
 - Optionally manages solar-arc-driven curtains without taking ownership of unrelated manual changes.
 
@@ -53,12 +53,11 @@ Neither choice shortens a manual timer.
 Turning the aircon on manually starts the configured internal timer from the climate entity's observed on time.
 Manual mode and setpoint changes preserve the deadline.
 The timer expiry is persisted, so a restart cannot silently reset elapsed runtime.
-In **Automatic** control mode, `button.home_rules_manual` starts the same timed cooling (one hour by default).
+In **Automatic** control mode, `button.home_rules_timer` starts the same timed cooling (one hour by default).
 `button.home_rules_override` starts or takes over cooling for up to four hours, allowing battery or grid power and ending early at the cooling target.
 Either button honours the restart delay when the aircon is off.
 Pressing the active button again does not reset its timer.
-Override shows its countdown and temperature in the existing Live Activity and ends in the normal **Off** state.
-The progress bar drains from the original start time and refreshes on Live Activity updates; the countdown still ticks on the phone.
+Timed, Override, and pending countdowns show an anchored draining progress bar, countdown, and temperature in the existing Live Activity.
 
 Turning **Cooling Enabled** off stops automatic cooling and blocks new automatic starts.
 Turning **Dry Mode Enabled** off changes automatic Dry to Cool when possible, otherwise stops it.
@@ -85,10 +84,9 @@ One tag, `home_rules_aircon_timer`, represents the current highest-priority stat
 3. Active shade recommendation
 4. Warm inside prompt (while home and cooling is blocked)
 
-Titles update in place.
+Titles and colours match the active action (`Cooling`, `Drying`, `Timer`, `Override`, or pending countdown).
 Countdown transitions replace the complete payload so stale chronometers are removed.
-Manual runs send one non-silent comfort milestone when the room crosses the comfort threshold.
-All other updates are silent after the initial start, with metric-only changes rate-limited to the evaluation interval.
+Updates are silent after the initial start, with metric-only changes rate-limited to the evaluation interval.
 
 Home Assistant's `mobile_app` Live Activity token store is used for START/UPDATE/END recovery.
 If a start token has not arrived, updates coalesce and retry with a bounded handshake.
@@ -120,7 +118,7 @@ Enabling **Prioritise Battery** holds automatic cooling starts until the battery
 ## Diagnostics
 
 `sensor.home_rules_decision` shows the current decision and excludes its diagnostic attributes from Recorder history.
-`sensor.home_rules_mode` shows the current mode, with `timer` displayed as **Manual**.
+`sensor.home_rules_mode` shows the current mode (`Timer`, `Override`, `Cool`, `Dry`, `Off`, or `Disabled`).
 `sensor.home_rules_comfort` shows **Cool**, **Comfortable**, or **Warm** using the same indoor readings and thresholds as the Live Activity.
 `sensor.home_rules_next_action` shows a queued **Cool**, **Dry**, or **Off** plan, with `scheduled_at` and `reason` attributes, or **None** when nothing is queued.
 The plan can change if conditions change before the scheduled time.

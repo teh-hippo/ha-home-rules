@@ -104,7 +104,7 @@
           "on": "On",
           "cool": "Cool",
           "dry": "Dry",
-          "timer": "Manual",
+          "timer": "Timer",
           "override": "Override",
           "disabled": "Disabled",
           "reset": "Reset"
@@ -232,7 +232,7 @@
         "name": "Evaluate Now"
       },
       "manual": {
-        "name": "Manual"
+        "name": "Timer"
       },
       "override": {
         "name": "Override"

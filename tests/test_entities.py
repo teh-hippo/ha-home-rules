@@ -116,7 +116,7 @@ async def test_comfort_sensor_uses_indoor_temperature_thresholds(hass, init_inte
             assert decision["overview_text"] == ""
 
 
-@pytest.mark.parametrize(("button", "mode", "hours"), [("manual", "timer", 1), ("override", "override", 4)])
+@pytest.mark.parametrize(("button", "mode", "hours"), [("timer", "timer", 1), ("override", "override", 4)])
 async def test_timed_cooling_buttons_use_restart_delay_and_preserve_deadline(hass, init_integration, virtual_climates, freezer, button: str, mode: str, hours: int) -> None:
     freezer.move_to(FROZEN_TIME)
     (climate,) = await virtual_climates()

@@ -32,7 +32,6 @@
       'recipients': dict({
         'recipient_1': dict({
           'attempted_payload': '**REDACTED**',
-          'comfort_alert_attempted': None,
           'dismissed_episodes': list([
           ]),
           'episode': 'aircon:1796180400',
