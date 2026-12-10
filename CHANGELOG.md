@@ -1,6 +1,19 @@
 # CHANGELOG
 
 
+## v7.2.0 (2026-12-10)
+
+### Chores
+
+- **deps**: Update astral-sh/setup-uv action to v10.4.2
+  ([`b378b9f`](https://github.com/teh-hippo/ha-home-rules/commit/b378b9f39ea263f35abadf3669b9edeafd156b8d))
+
+### Features
+
+- Add temperature-gated curtain shading and occupancy reopen
+  ([`01e4d5f`](https://github.com/teh-hippo/ha-home-rules/commit/01e4d5fd4253799e2866dfc22240d462e1eea52f))
+
+
 ## v7.1.0 (2026-12-06)
 
 ### Chores
