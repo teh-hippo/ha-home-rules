@@ -1,6 +1,14 @@
 # CHANGELOG
 
 
+## v7.2.1 (2026-12-10)
+
+### Bug Fixes
+
+- Anchor Timer/pending Live Activity progress bars and lock action colours
+  ([`611422b`](https://github.com/teh-hippo/ha-home-rules/commit/611422b3810bc1dbdae57c9ac15eca6ccd8ed57e))
+
+
 ## v7.2.0 (2026-12-10)
 
 ### Chores
