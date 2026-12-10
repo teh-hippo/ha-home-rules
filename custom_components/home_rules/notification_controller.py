@@ -298,7 +298,7 @@ class NotificationController:
             if (
                 not pending_start
                 and coord.control_mode is c.ControlMode.AUTOMATIC
-                and coord.is_someone_home()
+                and coord.confirmed_home
                 and (blocked_reason := cooling_blocked_reason(coord.parameters, home)) is not None
             ):
                 mins = int(coord._aircon_timer_duration().total_seconds() // 60)

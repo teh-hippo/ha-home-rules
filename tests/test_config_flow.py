@@ -238,3 +238,18 @@ async def test_options_flow_rejects_bad_battery_unit_and_missing_entity(hass: Ho
     result = await hass.config_entries.options.async_configure(result["flow_id"], _valid_options_input() | {CONF_CLIMATE_ENTITY_ID: "climate.missing"})
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": "entity_not_found"}
+
+    hass.states.async_set("cover.verandah", "open")
+    result = await hass.config_entries.options.async_init(mock_entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        _valid_options_input()
+        | {
+            "solar_shading": {
+                "morning_cover_entity_id": "cover.verandah",
+                "afternoon_cover_entity_id": "cover.verandah",
+            }
+        },
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "invalid_shade_entity"}

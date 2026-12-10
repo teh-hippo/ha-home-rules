@@ -190,11 +190,11 @@ async def test_controls_and_paired_temperature_numbers(hass, loaded_entry) -> No
 
 
 @pytest.mark.parametrize(("option", "expected"), [("switch_off", "off"), ("maintain", "cool")])
-async def test_at_ideal_temperature_controls_automatic_stop(hass, init_integration, virtual_climates, freezer, option: str, expected: str) -> None:
+async def test_at_cooling_target_controls_automatic_stop(hass, init_integration, virtual_climates, freezer, option: str, expected: str) -> None:
     freezer.move_to(FROZEN_TIME)
     (climate,) = await virtual_climates()
     entry = await init_integration(climate_entity=climate.entity_id)
-    setting = "select.home_rules_at_ideal_temperature"
+    setting = "select.home_rules_at_cooling_target"
     evaluate = "button.home_rules_evaluate_now"
     assert hass.states.get(setting).state == "switch_off"
 
@@ -216,8 +216,8 @@ async def test_at_ideal_temperature_controls_automatic_stop(hass, init_integrati
 @pytest.mark.parametrize(
     ("entity_id", "value", "paired_id"),
     [
-        ("number.home_rules_comfort_temperature", 21.0, "number.home_rules_ideal_temperature"),
-        ("number.home_rules_ideal_temperature", 25.0, "number.home_rules_comfort_temperature"),
+        ("number.home_rules_comfort_temperature", 21.0, "number.home_rules_cooling_target"),
+        ("number.home_rules_cooling_target", 25.0, "number.home_rules_comfort_temperature"),
     ],
 )
 async def test_temperature_updates_adjust_paired_value(hass, loaded_entry, entity_id: str, value: float, paired_id: str) -> None:
@@ -226,7 +226,7 @@ async def test_temperature_updates_adjust_paired_value(hass, loaded_entry, entit
     assert float(hass.states.get(paired_id).state) == value
 
 
-@pytest.mark.parametrize(("entity_id", "value"), [("number.home_rules_comfort_temperature", 15.5), ("number.home_rules_ideal_temperature", 32.5)])
+@pytest.mark.parametrize(("entity_id", "value"), [("number.home_rules_comfort_temperature", 15.5), ("number.home_rules_cooling_target", 32.5)])
 async def test_temperature_updates_reject_outside_range(hass, loaded_entry, entity_id: str, value: float) -> None:
     before = hass.states.get(entity_id).state
     with pytest.raises(ServiceValidationError):

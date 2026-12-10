@@ -46,6 +46,9 @@
       },
       "at_ideal_temperature": {
         "default": "mdi:thermometer-check"
+      },
+      "shade_temperature_target": {
+        "default": "mdi:curtains-closed"
       }
     },
     "switch": {
@@ -85,6 +88,9 @@
       },
       "afternoon_shade_overlap": {
         "default": "mdi:clock-plus-outline"
+      },
+      "curtain_reopen_offset": {
+        "default": "mdi:thermometer-minus"
       }
     },
     "time": {

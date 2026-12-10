@@ -33,7 +33,7 @@
       "invalid_climate_entity": "Climate must be a climate entity.",
       "invalid_occupancy_entity": "Occupancy must be a zone, binary sensor, person, or device tracker.",
       "invalid_sensor_entity": "Selected entity must be a sensor.",
-      "invalid_shade_entity": "Sun shading entity has the wrong domain."
+      "invalid_shade_entity": "Sun shading entity has the wrong domain or uses the same cover twice."
     },
     "abort": {
       "already_configured": "Home Rules is already configured."
@@ -194,10 +194,19 @@
         }
       },
       "at_ideal_temperature": {
-        "name": "At ideal temperature",
+        "name": "At cooling target",
         "state": {
           "switch_off": "Switch off",
           "maintain": "Maintain"
+        }
+      },
+      "shade_temperature_target": {
+        "name": "Temperature Shade Curtains",
+        "state": {
+          "none": "None",
+          "morning": "Morning",
+          "afternoon": "Afternoon",
+          "both": "Both"
         }
       }
     },
@@ -234,10 +243,13 @@
         "name": "Comfort Temperature"
       },
       "temperature_cool": {
-        "name": "Ideal Temperature"
+        "name": "Cooling Target"
       },
       "afternoon_shade_overlap": {
         "name": "Afternoon Shade Overlap"
+      },
+      "curtain_reopen_offset": {
+        "name": "Curtain Re-open Offset"
       }
     },
     "time": {
@@ -267,6 +279,9 @@
     },
     "invalid_shade_overlap": {
       "message": "Shade overlap must be between 0 and 120 minutes."
+    },
+    "invalid_shade_reopen_offset": {
+      "message": "Curtain re-open offset must be between 0.5 and 5°C."
     },
     "update_failed": {
       "message": "Failed to evaluate Home Rules: {error}"

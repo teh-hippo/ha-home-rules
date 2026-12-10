@@ -95,6 +95,14 @@ SELECTS = (
         current=lambda co: "switch_off" if co.stop_at_comfort_temperature else "maintain",
         select=lambda co, opt: co.async_set_control(c.CONF_STOP_AT_COMFORT_TEMPERATURE, opt == "switch_off"),
     ),
+    SelectDescription(
+        key=c.CONF_SHADE_TEMPERATURE_TARGET,
+        translation_key=c.CONF_SHADE_TEMPERATURE_TARGET,
+        entity_category=_CONF,
+        options=[t.value for t in c.ShadeTemperatureTarget],
+        current=lambda co: co._shade.temperature_target.value,
+        select=lambda co, opt: co._shade.set_temperature_target(c.ShadeTemperatureTarget(opt)),
+    ),
 )
 NUMBERS = tuple(
     NumberDescription(
@@ -104,6 +112,15 @@ NUMBERS = tuple(
         ("temperature_threshold", c.MIN_TEMPERATURE, c.MAX_TEMPERATURE, 0.5, "°C", c.CONF_TEMPERATURE_THRESHOLD, c.DEFAULT_TEMPERATURE_THRESHOLD),
         ("temperature_cool", c.MIN_TEMPERATURE, c.MAX_TEMPERATURE, 0.5, "°C", c.CONF_TEMPERATURE_COOL, c.DEFAULT_TEMPERATURE_COOL),
         (c.CONF_SHADE_OVERLAP_MINUTES, 0, 120, 1, "min", c.CONF_SHADE_OVERLAP_MINUTES, c.DEFAULT_SHADE_OVERLAP_MINUTES),
+        (
+            c.CONF_SHADE_REOPEN_OFFSET,
+            c.MIN_SHADE_REOPEN_OFFSET,
+            c.MAX_SHADE_REOPEN_OFFSET,
+            0.5,
+            "°C",
+            c.CONF_SHADE_REOPEN_OFFSET,
+            c.DEFAULT_SHADE_REOPEN_OFFSET,
+        ),
     )
 )
 SHADE_TIMES = tuple(ShadeTimeDescription(key=f"{arc}_sun_arc", translation_key=f"{arc}_sun_arc", entity_category=_CONF, arc_key=arc) for arc in ("morning", "afternoon", "evening"))
@@ -257,11 +274,15 @@ class HomeRulesNumberEntity(_ControlEntity, NumberEntity):
     def native_value(self) -> float:
         if self.entity_description.conf_key == c.CONF_SHADE_OVERLAP_MINUTES:
             return self.coordinator._shade.overlap_minutes
+        if self.entity_description.conf_key == c.CONF_SHADE_REOPEN_OFFSET:
+            return self.coordinator._shade.reopen_offset
         return self.coordinator.get_parameter(self.entity_description.conf_key, self.entity_description.default)
 
     async def async_set_native_value(self, value: float) -> None:
         if self.entity_description.conf_key == c.CONF_SHADE_OVERLAP_MINUTES:
             await self.coordinator._shade.set_overlap(value)
+        elif self.entity_description.conf_key == c.CONF_SHADE_REOPEN_OFFSET:
+            await self.coordinator._shade.set_reopen_offset(value)
         else:
             await self.coordinator.async_set_parameter(self.entity_description.conf_key, value)
         self.async_write_ha_state()

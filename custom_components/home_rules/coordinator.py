@@ -119,6 +119,7 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         self.control_mode, self.power_policy = c.ControlMode.MONITOR, c.PowerPolicy.SOLAR_ONLY
         self.cooling_enabled = self.dry_mode_enabled = self.stop_at_comfort_temperature = True
         self.only_cool_when_home = self.prioritise_battery = self.automatic_sun_shading = False
+        self._confirmed_home = False
         self._battery_full_date: str | None = None
         self._inputs = HomeInputReader(self)
         self._notifications = NotificationController(self)
@@ -232,6 +233,10 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
     def is_someone_home(self) -> bool:
         return self._inputs.read_occupancy(self.occupancy_entity_id)[0] is True
 
+    @property
+    def confirmed_home(self) -> bool:
+        return self._confirmed_home
+
     def _is_own_context(self, context_id: str | None) -> bool:
         return bool(context_id and context_id in self._own_contexts)
 
@@ -272,6 +277,8 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         self._parameters[key] = value
         self._schedule_save()
         self.async_update_listeners()
+        if key in (c.CONF_TEMPERATURE_THRESHOLD, c.CONF_TEMPERATURE_COOL) and self._initialized and self._shade.temperature_target is not c.ShadeTemperatureTarget.NONE:
+            await self.async_run_shade_evaluation("parameter")
 
     async def async_set_mode(self, mode: c.ControlMode) -> None:
         if self._timed_run is not None and mode is not c.ControlMode.AUTOMATIC:
@@ -368,6 +375,8 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             if k in c.PERSISTED_PARAMETER_KEYS:
                 with suppress(TypeError, ValueError):
                     self._parameters[str(k)] = float(v)
+        raw_confirmed = stored.get("confirmed_home")
+        self._confirmed_home = self.is_someone_home() and (raw_confirmed is not False)
 
     def async_subscribe(self) -> None:
         if self._unsubs:
@@ -379,6 +388,15 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         ]
         if soc_eid := self._inputs.optional_entity_id(c.CONF_BATTERY_SOC_ENTITY_ID):
             self._unsubs.append(async_track_state_change_event(self.hass, [soc_eid], self._async_handle_battery_soc_change))
+        if not self._confirmed_home and self.is_someone_home():
+            occ_eid = self.occupancy_entity_id
+            self._track_confirmed(
+                "occupancy-confirm",
+                occ_eid,
+                c.DEFAULT_OCCUPANCY_CONFIRMATION_MINUTES,
+                partial(self._entity_has_occupancy, occ_eid, True),
+                self._confirm_arrival,
+            )
         self._shade.subscribe()
         self._sync_deadlines()
 
@@ -526,22 +544,45 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
     @callback
     def _async_handle_occupancy_change(self, event: Event[EventStateChangedData]) -> None:
         old, new, entity_id = event.data["old_state"], event.data["new_state"], event.data["entity_id"]
-        if not self._first_refresh_done or old is None or new is None:
+        if not self._first_refresh_done:
             return
-        old_occ, _ = parse_occupancy_state(entity_id, old)
         new_occ, _ = parse_occupancy_state(entity_id, new)
-
-        if new_occ is False and any(st.kind == "warm_prompt" for st in self._notifications.live_activity_states.values()):
-            self._spawn_task(self._notifications._reconcile_after_timer(), "home_rules warm prompt clear")
-
-        if self._initialized and old_occ != new_occ and new_occ is not None:
+        if new_occ is not True:
+            was_confirmed = self._confirmed_home
+            self._confirmed_home = False
+            self.cancel_utc_callback("occupancy-confirm")
+            if new_occ is False and any(st.kind == "warm_prompt" for st in self._notifications.live_activity_states.values()):
+                self._spawn_task(self._notifications._reconcile_after_timer(), "home_rules warm prompt clear")
+            old_occ = parse_occupancy_state(entity_id, old)[0] if old is not None else None
+            if self._initialized and new_occ is False and (old_occ is not False or was_confirmed):
+                self._track_confirmed(
+                    "occupancy-confirm",
+                    entity_id,
+                    c.DEFAULT_OCCUPANCY_CONFIRMATION_MINUTES,
+                    partial(self._entity_has_occupancy, entity_id, False),
+                    lambda: self._spawn_task(self._run_scheduled_evaluation("occupancy"), "home_rules occupancy"),
+                )
+            return
+        if not self._confirmed_home and self._initialized and "occupancy-confirm" not in self._tracked_unsubs:
             self._track_confirmed(
                 "occupancy-confirm",
                 entity_id,
                 c.DEFAULT_OCCUPANCY_CONFIRMATION_MINUTES,
-                partial(self._entity_has_occupancy, entity_id, new_occ),
-                lambda: self._spawn_task(self._run_scheduled_evaluation("occupancy"), "home_rules occupancy"),
+                partial(self._entity_has_occupancy, entity_id, True),
+                self._confirm_arrival,
             )
+
+    @callback
+    def _confirm_arrival(self) -> None:
+        self._confirmed_home = True
+        self._spawn_task(self._run_occupancy_confirmed(), "home_rules occupancy")
+
+    async def _run_occupancy_confirmed(self) -> None:
+        try:
+            await self.async_run_evaluation("occupancy")
+        except UpdateFailed as err:
+            self.async_set_update_error(err)
+            await self.async_run_shade_evaluation("occupancy")
 
     @staticmethod
     def _entity_has_occupancy(entity_id: str, expected: bool, state: State | None) -> bool:
@@ -775,7 +816,7 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
                     "solar_run_on_deadline": self._session.solar_run_on_deadline(params),
                     "shade_phase": shade_result.phase.value,
                     "shade_decision": shade_result.reason,
-                    "shade_manual_override": self._shade.manual_override_phase,
+                    "shade_manual_override": sorted(self._shade.manual_overrides) or None,
                     "shade_hold_active": self._shade.shade_hold_active(),
                     "shade_owned_closed": self._shade.owned_closed_entities,
                     "shade_restore_prompt": bool(self._shade.restore_prompt_transition),
@@ -955,6 +996,7 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         return {
             "controls": controls,
             "session": session,
+            "confirmed_home": self._confirmed_home,
             "auto_mode": self._auto_mode,
             "timed_run": self._timed_run.value if self._timed_run is not None else None,
             "battery_full_date": self._battery_full_date,

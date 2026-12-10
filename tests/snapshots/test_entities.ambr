@@ -369,7 +369,7 @@
     'state': '24.0',
   })
 # ---
-# name: test_platform_entities_snapshot[number][number.home_rules_ideal_temperature-entry]
+# name: test_platform_entities_snapshot[number][number.home_rules_cooling_target-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -388,7 +388,7 @@
     'disabled_by': None,
     'domain': 'number',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'number.home_rules_ideal_temperature',
+    'entity_id': 'number.home_rules_cooling_target',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -396,12 +396,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Ideal Temperature',
+    'object_id_base': 'Cooling Target',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'Ideal Temperature',
+    'original_name': 'Cooling Target',
     'platform': 'home_rules',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -411,10 +411,10 @@
     'unit_of_measurement': '°C',
   })
 # ---
-# name: test_platform_entities_snapshot[number][number.home_rules_ideal_temperature-state]
+# name: test_platform_entities_snapshot[number][number.home_rules_cooling_target-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Home Rules Ideal Temperature',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Home Rules Cooling Target',
       <NumberEntityCapabilityAttribute.MAX: 'max'>: 32.0,
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 16.0,
       <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
@@ -422,14 +422,74 @@
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '°C',
     }),
     'context': <ANY>,
-    'entity_id': 'number.home_rules_ideal_temperature',
+    'entity_id': 'number.home_rules_cooling_target',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '22.0',
   })
 # ---
-# name: test_platform_entities_snapshot[select][select.home_rules_at_ideal_temperature-entry]
+# name: test_platform_entities_snapshot[number][number.home_rules_curtain_re_open_offset-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <NumberEntityCapabilityAttribute.MAX: 'max'>: 5.0,
+      <NumberEntityCapabilityAttribute.MIN: 'min'>: 0.5,
+      <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
+      <NumberEntityCapabilityAttribute.STEP: 'step'>: 0.5,
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('home_rules', 'home_rules_test_entry')]>,
+    'disabled_by': None,
+    'domain': 'number',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'number.home_rules_curtain_re_open_offset',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Curtain Re-open Offset',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Curtain Re-open Offset',
+    'platform': 'home_rules',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'curtain_reopen_offset',
+    'unique_id': 'home_rules_test_entry_curtain_reopen_offset',
+    'unit_of_measurement': '°C',
+  })
+# ---
+# name: test_platform_entities_snapshot[number][number.home_rules_curtain_re_open_offset-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Home Rules Curtain Re-open Offset',
+      <NumberEntityCapabilityAttribute.MAX: 'max'>: 5.0,
+      <NumberEntityCapabilityAttribute.MIN: 'min'>: 0.5,
+      <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
+      <NumberEntityCapabilityAttribute.STEP: 'step'>: 0.5,
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '°C',
+    }),
+    'context': <ANY>,
+    'entity_id': 'number.home_rules_curtain_re_open_offset',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '1.5',
+  })
+# ---
+# name: test_platform_entities_snapshot[select][select.home_rules_at_cooling_target-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -448,7 +508,7 @@
     'disabled_by': None,
     'domain': 'select',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'select.home_rules_at_ideal_temperature',
+    'entity_id': 'select.home_rules_at_cooling_target',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -456,12 +516,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'At ideal temperature',
+    'object_id_base': 'At cooling target',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'At ideal temperature',
+    'original_name': 'At cooling target',
     'platform': 'home_rules',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -471,17 +531,17 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_platform_entities_snapshot[select][select.home_rules_at_ideal_temperature-state]
+# name: test_platform_entities_snapshot[select][select.home_rules_at_cooling_target-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Home Rules At ideal temperature',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Home Rules At cooling target',
       <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'switch_off',
         'maintain',
       ]),
     }),
     'context': <ANY>,
-    'entity_id': 'select.home_rules_at_ideal_temperature',
+    'entity_id': 'select.home_rules_at_cooling_target',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
@@ -606,6 +666,69 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'monitor',
+  })
+# ---
+# name: test_platform_entities_snapshot[select][select.home_rules_temperature_shade_curtains-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'none',
+        'morning',
+        'afternoon',
+        'both',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('home_rules', 'home_rules_test_entry')]>,
+    'disabled_by': None,
+    'domain': 'select',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'select.home_rules_temperature_shade_curtains',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Temperature Shade Curtains',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Temperature Shade Curtains',
+    'platform': 'home_rules',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'shade_temperature_target',
+    'unique_id': 'home_rules_test_entry_shade_temperature_target',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_platform_entities_snapshot[select][select.home_rules_temperature_shade_curtains-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Home Rules Temperature Shade Curtains',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'none',
+        'morning',
+        'afternoon',
+        'both',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.home_rules_temperature_shade_curtains',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'none',
   })
 # ---
 # name: test_platform_entities_snapshot[sensor][sensor.home_rules_action-entry]

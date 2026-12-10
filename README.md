@@ -44,9 +44,9 @@ The integration starts in **Monitor** mode so decisions can be checked before Ho
 **Paid-power tolerance** controls how many evaluations of grid import or battery discharge are tolerated before stopping.
 **Minimum time between on/off changes** protects repeated changes and exposes deferred Cool, Dry, or Off actions as Live Activity countdowns.
 
-**Comfort Temperature** is the start threshold and **Ideal Temperature** is the climate target.
+**Comfort Temperature** is the start threshold and **Cooling Target** is the climate target and cool-comfort boundary.
 Both are configurable from 16-32°C in 0.5°C steps.
-`select.home_rules_at_ideal_temperature` chooses what **Automatic** does at the target:
+`select.home_rules_at_cooling_target` chooses what **Automatic** does at the target:
 **Switch off** (default) ends the run; **Maintain** keeps the aircon on while the usual power and occupancy rules allow.
 Neither choice shortens a manual timer.
 
@@ -54,7 +54,7 @@ Turning the aircon on manually starts the configured internal timer from the cli
 Manual mode and setpoint changes preserve the deadline.
 The timer expiry is persisted, so a restart cannot silently reset elapsed runtime.
 In **Automatic** control mode, `button.home_rules_manual` starts the same timed cooling (one hour by default).
-`button.home_rules_override` starts or takes over cooling for up to four hours, allowing battery or grid power and ending early at the ideal temperature.
+`button.home_rules_override` starts or takes over cooling for up to four hours, allowing battery or grid power and ending early at the cooling target.
 Either button honours the restart delay when the aircon is off.
 Pressing the active button again does not reset its timer.
 Override shows its countdown and temperature in the existing Live Activity and ends in the normal **Off** state.
@@ -97,11 +97,15 @@ Live Activity dispatch is an attempt, not a delivery guarantee, and diagnostics 
 
 ### Solar shading
 
-Enable **Automatic Sun Shading** and select the morning curtain, afternoon curtain, and optional room in-use binary sensor (`binary_sensor` or `input_boolean`).
-Home Rules reads `sun.sun`, closes the relevant curtain, hands over during the overlap, and restores only curtains it closed at the evening boundary.
+Enable **Automatic Sun Shading** and select the morning curtain, afternoon curtain, and optional shade hold light (`light`).
+Home Rules reads `sun.sun`, closes the relevant curtain, hands over during the overlap, and reopens only curtains it closed when confirmed home occupancy allows.
 
-Manual cover changes are retained.
-When room use or manual ownership blocks an automatic evening restore, the condition appears in the same Live Activity for 15 minutes.
+**Temperature Shade Curtains** (`None`, `Morning`, `Afternoon`, `Both`) optionally gates closing and mid-arc reopening per curtain using **Comfort Temperature** and **Curtain Re-open Offset** (`Comfort Temperature - offset`).
+Unselected curtains follow the sun arc directly.
+Automatic closing still runs when no one is home; automatic reopening waits for confirmed home occupancy while the sun remains above the horizon, and clears pending reopens at sunset so arriving after dark never opens curtains.
+
+Manual cover changes override automatic shading for that curtain's active sun window.
+When room use or manual ownership blocks an automatic evening restore, the condition appears in the same Live Activity for 15 minutes while someone is home.
 The `home_rules.apply_shade` action can be used after a TV shutdown script when no state transition is available.
 
 ### Forecast and battery

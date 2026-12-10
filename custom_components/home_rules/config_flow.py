@@ -155,6 +155,13 @@ class HomeRulesOptionsFlow(OptionsFlowWithReload):
             if submitted
             else {}
         )
+        if (
+            submitted
+            and not errors
+            and submitted.get(c.CONF_SHADE_MORNING_COVER_ENTITY_ID)
+            and submitted.get(c.CONF_SHADE_MORNING_COVER_ENTITY_ID) == submitted.get(c.CONF_SHADE_AFTERNOON_COVER_ENTITY_ID)
+        ):
+            errors = {"base": "invalid_shade_entity"}
         if submitted and not errors:
             return self.async_create_entry(data=submitted)
 

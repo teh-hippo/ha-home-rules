@@ -69,7 +69,7 @@ async def test_override_takes_over_auto_and_ends_at_ideal_even_with_maintain(has
     hass.states.async_set("sensor.battery_soc", "97", {"unit_of_measurement": "%"})
     await init_integration(climate_entity=climate.entity_id, temperature="28", options={**_opts(), CONF_BATTERY_SOC_ENTITY_ID: "sensor.battery_soc"})
     await hass.services.async_call("select", "select_option", {"entity_id": "select.home_rules_control_mode", "option": "automatic"}, blocking=True)
-    await hass.services.async_call("select", "select_option", {"entity_id": "select.home_rules_at_ideal_temperature", "option": "maintain"}, blocking=True)
+    await hass.services.async_call("select", "select_option", {"entity_id": "select.home_rules_at_cooling_target", "option": "maintain"}, blocking=True)
     evaluate = {"entity_id": "button.home_rules_evaluate_now"}
     await hass.services.async_call("button", "press", evaluate, blocking=True)
     assert hass.states.get("sensor.home_rules_mode").state == "cool"
@@ -341,6 +341,7 @@ async def test_failed_end_gives_next_run_fresh_budget_and_warm_prompt_dismissal(
     hass.states.async_set("sun.sun", "above_horizon", {"azimuth": 80, "elevation": 50, "rising": True})
     hass.states.async_set("cover.verandah", "open", {"current_position": 100, "friendly_name": "Verandah"})
     hass.states.async_set("cover.backyard", "open", {"current_position": 100, "friendly_name": "Backyard"})
+    hass.states.async_set("zone.home", "1", {"persons": ["person.sena"]})
     entry = await init_integration(
         climate="cool",
         generation="2000",
