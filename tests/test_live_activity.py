@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import patch
 
+import pytest
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant.common import async_fire_time_changed_exact, async_mock_service
 
@@ -49,6 +52,7 @@ async def test_solar_cooling_keeps_same_decision_without_a_second_start(hass, in
     assert decision.attributes["overview_heading"] == "Cooling"
     assert decision.attributes["overview_heading_tone"] == "cooling"
     assert decision.attributes["overview_text"] == "Auto"
+    assert calls[-1].data["message"] == ""
     sent = len(calls)
     assert sent > 0
 
@@ -58,6 +62,24 @@ async def test_solar_cooling_keeps_same_decision_without_a_second_start(hass, in
     assert decision.attributes["overview_text"] == "Auto"
     assert hass.states.get("sensor.home_rules_action").state == "no_change"
     assert len(calls) == sent
+
+
+@pytest.mark.parametrize("mode", ["cool", "dry"])
+@pytest.mark.parametrize("maintain", [False, True])
+@pytest.mark.parametrize("policy", ["solar_only", "allow_battery_grid"])
+async def test_automatic_activity_omits_stop_conditions_but_keeps_shade(hass, init_integration, mode: str, maintain: bool, policy: str) -> None:
+    from custom_components.home_rules.const import PowerPolicy
+    from custom_components.home_rules.rules import AirconMode
+
+    entry = await init_integration()
+    coord = entry.runtime_data
+    coord.stop_at_comfort_temperature = not maintain
+    coord.power_policy = PowerPolicy(policy)
+    home = replace(coord._read_evaluation_inputs(dt_util.utcnow()), aircon_mode=AirconMode(mode))
+    with patch.object(coord._shade, "recommendation", return_value="Recommend: Close curtain"):
+        candidate = coord._notifications.render_live_activity_candidates(home, None)[0]
+    assert candidate.payload["title"] == ("Cooling" if mode == "cool" else "Drying")
+    assert candidate.payload["message"] == "Recommend: Close curtain"
 
 
 async def test_override_takes_over_auto_and_ends_at_ideal_even_with_maintain(hass, init_integration, virtual_climates, register_mobile_app, freezer) -> None:
@@ -237,28 +259,40 @@ async def test_warm_prompt_while_home_blocked_url_arrival_and_departure_clear(ha
     await hass.services.async_call("button", "press", {"entity_id": "button.home_rules_evaluate_now"}, blocking=True)
     assert not calls  # Away -> no warm prompt.
 
-    # Someone arrives home -> confirmed after 1 min -> warm prompt starts with dashboard URL.
+    # Someone arrives home, but the warm threshold has not yet been exceeded.
     hass.states.async_set("zone.home", "1", {"persons": ["person.sena"]})
     await hass.async_block_till_done()
     freezer.tick(timedelta(minutes=1))
     async_fire_time_changed_exact(hass, dt_util.utcnow())
     await hass.async_block_till_done()
+    assert not calls
+    hass.states.async_set("sensor.temperature", "25.1", {"unit_of_measurement": "°C"})
+    await hass.services.async_call("button", "press", {"entity_id": "button.home_rules_evaluate_now"}, blocking=True)
     assert calls[-1].data["title"] == "Warm inside"
     assert calls[-1].data["message"] == "Turn on aircon for 1 hr · No solar available"
     assert calls[-1].data["data"]["url"] == NOTIFICATION_URL_AIRCON
 
-    # Register active token; dropping to <= comfort temp clears, warming back up with insufficient solar prompts again.
+    # Register active token; dropping to the warm threshold clears the prompt.
     hass.data["mobile_app"]["live_activity_tokens"]["wh-1"] = {NOTIFICATION_TAG_TIMER: {"token": "tok", "expires_at": (dt_util.utcnow() + timedelta(hours=8)).timestamp()}}
     await hass.services.async_call("button", "press", {"entity_id": "button.home_rules_evaluate_now"}, blocking=True)
-    hass.states.async_set("sensor.temperature", "24.0", {"unit_of_measurement": "°C"})
+    hass.states.async_set("sensor.temperature", "25.0", {"unit_of_measurement": "°C"})
     await hass.services.async_call("button", "press", {"entity_id": "button.home_rules_evaluate_now"}, blocking=True)
     assert calls[-1].data["message"] == "clear_notification"
     hass.data["mobile_app"]["live_activity_tokens"]["wh-1"].pop(NOTIFICATION_TAG_TIMER)
 
-    hass.states.async_set("sensor.temperature", "24.5", {"unit_of_measurement": "°C"})
+    hass.states.async_set("sensor.temperature", "25.5", {"unit_of_measurement": "°C"})
     hass.states.async_set("sensor.generation", "2000", {"unit_of_measurement": "W"})
     await hass.services.async_call("button", "press", {"entity_id": "button.home_rules_evaluate_now"}, blocking=True)
     assert calls[-1].data["message"] == "Turn on aircon for 1 hr · Insufficient solar"
+
+    await hass.services.async_call("number", "set_value", {"entity_id": "number.home_rules_warm_temperature", "value": 26}, blocking=True)
+    hass.data["mobile_app"]["live_activity_tokens"]["wh-1"] = {NOTIFICATION_TAG_TIMER: {"token": "tok-custom", "expires_at": (dt_util.utcnow() + timedelta(hours=8)).timestamp()}}
+    await hass.services.async_call("button", "press", {"entity_id": "button.home_rules_evaluate_now"}, blocking=True)
+    assert calls[-1].data["message"] == "clear_notification"
+    hass.data["mobile_app"]["live_activity_tokens"]["wh-1"].pop(NOTIFICATION_TAG_TIMER)
+    hass.states.async_set("sensor.temperature", "26.1", {"unit_of_measurement": "°C"})
+    await hass.services.async_call("button", "press", {"entity_id": "button.home_rules_evaluate_now"}, blocking=True)
+    assert calls[-1].data["title"] == "Warm inside"
 
     # When rules permit cooling (even if waiting on reactivate delay), pending Cool replaces warm_prompt.
     hass.data["mobile_app"]["live_activity_tokens"]["wh-1"] = {NOTIFICATION_TAG_TIMER: {"token": "tok2", "expires_at": (dt_util.utcnow() + timedelta(hours=8)).timestamp()}}
@@ -385,7 +419,7 @@ async def test_failed_end_gives_next_run_fresh_budget_and_warm_prompt_dismissal(
     assert len(calls) == 1
     assert controller.live_activity_states[service].start_attempts == 1
 
-    # Dismissing warm_prompt stays suppressed even if blocked reason changes, and resets once cooled <= comfort temp.
+    # Dismissing warm_prompt stays suppressed even if blocked reason changes, and resets once no longer warm.
     hass.states.async_set("climate.test", "off")
     hass.states.async_set("zone.home", "1", {"persons": ["person.sena"]})
     await hass.async_block_till_done()
@@ -407,7 +441,7 @@ async def test_failed_end_gives_next_run_fresh_budget_and_warm_prompt_dismissal(
 
     hass.states.async_set("sensor.temperature", "23.5", {"unit_of_measurement": "°C"})
     await hass.services.async_call("button", "press", {"entity_id": "button.home_rules_evaluate_now"}, blocking=True)
-    hass.states.async_set("sensor.temperature", "25.0", {"unit_of_measurement": "°C"})
+    hass.states.async_set("sensor.temperature", "25.5", {"unit_of_measurement": "°C"})
     await hass.services.async_call("button", "press", {"entity_id": "button.home_rules_evaluate_now"}, blocking=True)
     assert calls[-1].data["message"] == "Turn on aircon for 45 min · No solar available"
     assert SimpleNamespace is not None

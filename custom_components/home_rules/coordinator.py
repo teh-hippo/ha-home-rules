@@ -187,6 +187,7 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
             self.stop_at_comfort_temperature,
             solar_run_on_minutes=float(o.get(c.CONF_SOLAR_RUN_ON_MINUTES, c.DEFAULT_SOLAR_RUN_ON_MINUTES)),
             evaluation_interval=float(o.get(c.CONF_EVAL_INTERVAL, c.DEFAULT_EVAL_INTERVAL)),
+            warm_temperature=g(c.CONF_WARM_TEMPERATURE, c.DEFAULT_WARM_TEMPERATURE),
         )
 
     def _spawn_task(self, coro: Coroutine[Any, Any, None], name: str) -> None:
@@ -265,7 +266,7 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
         return float(value) if isinstance(value, (int, float)) and isfinite(value) else None
 
     async def async_set_parameter(self, key: str, value: float) -> None:
-        if key in (c.CONF_TEMPERATURE_THRESHOLD, c.CONF_TEMPERATURE_COOL):
+        if key in (c.CONF_TEMPERATURE_THRESHOLD, c.CONF_TEMPERATURE_COOL, c.CONF_WARM_TEMPERATURE):
             if not isfinite(value) or not c.MIN_TEMPERATURE <= value <= c.MAX_TEMPERATURE:
                 raise ServiceValidationError(translation_domain=c.DOMAIN, translation_key="invalid_temperature_range")
             params = self.parameters

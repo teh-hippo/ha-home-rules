@@ -45,7 +45,8 @@ The integration starts in **Monitor** mode so decisions can be checked before Ho
 **Minimum time between on/off changes** protects repeated changes and exposes deferred Cool, Dry, or Off actions as Live Activity countdowns.
 
 **Comfort Temperature** is the start threshold and **Cooling Target** is the climate target and cool-comfort boundary.
-Both are configurable from 16-32°C in 0.5°C steps.
+**Warm Temperature** independently sets the warm-comfort boundary, defaulting to 25°C; temperatures above it are warm even if the cooling target is higher.
+All three are configurable from 16-32°C in 0.5°C steps.
 `select.home_rules_at_cooling_target` chooses what **Automatic** does at the target:
 **Switch off** (default) ends the run; **Maintain** keeps the aircon on while the usual power and occupancy rules allow.
 Neither choice shortens a manual timer.

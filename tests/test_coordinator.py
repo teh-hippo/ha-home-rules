@@ -386,7 +386,7 @@ async def test_prioritise_battery_latches_for_day_and_resets_on_toggle_or_next_d
     entry = await init_integration(
         climate="off",
         generation="6000",
-        temperature="25",
+        temperature="26",
         options={
             CONF_BATTERY_SOC_ENTITY_ID: "sensor.battery_soc",
             CONF_SMOOTHING_WINDOW: 0,

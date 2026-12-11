@@ -40,6 +40,7 @@ from custom_components.home_rules.rules import (
     AdjustResult,
     AirconMode,
     CachedState,
+    Comfort,
     HomeInput,
     HomeOutput,
     RuleParameters,
@@ -129,6 +130,14 @@ def test_current_state(overrides: dict[str, object], expected: HomeOutput) -> No
 )
 def test_idle_reason(overrides: dict[str, object], solar_reason: str, expected: str) -> None:
     assert _idle_reason(PARAMS, home(**overrides), solar_reason) == expected
+
+
+def test_blocked_reason_uses_separate_warm_threshold() -> None:
+    assert cooling_blocked_reason(PARAMS, home(temperature=25, generation=0)) is None
+    assert cooling_blocked_reason(PARAMS, home(temperature=25.1, generation=0)) == R_INSUFFICIENT_SOLAR
+    params = replace(PARAMS, warm_temperature=23)
+    assert cooling_blocked_reason(params, home(temperature=23.5, generation=6000)) == R_BELOW_THRESHOLD
+    assert replace(PARAMS, temperature_cool=26).indoor_comfort(home(temperature=25.5)) is Comfort.WARM
 
 
 @pytest.mark.parametrize(
@@ -324,14 +333,14 @@ def test_invalid_temperature_range_blocks_start(start: float) -> None:
 @pytest.mark.parametrize(
     ("overrides", "expected_adjust", "expected_blocked"),
     [
-        ({"prioritise_battery": True, "battery_soc": 80, "generation": 6000, "temperature": 25}, AdjustResult(OUT.NO_CHANGE, R_PRIORITISE_BATTERY), R_PRIORITISE_BATTERY),
+        ({"prioritise_battery": True, "battery_soc": 80, "generation": 6000, "temperature": 26}, AdjustResult(OUT.NO_CHANGE, R_PRIORITISE_BATTERY), R_PRIORITISE_BATTERY),
         (
-            {"prioritise_battery": True, "battery_soc": None, "generation": 6000, "temperature": 25},
+            {"prioritise_battery": True, "battery_soc": None, "generation": 6000, "temperature": 26},
             AdjustResult(OUT.NO_CHANGE, R_BATTERY_SOC_UNAVAILABLE),
             R_BATTERY_SOC_UNAVAILABLE,
         ),
         ({"prioritise_battery": True, "battery_soc": 100, "generation": 6000, "temperature": 25}, AdjustResult(OUT.COOL, R_SOLAR_COOL), None),
-        ({"prioritise_battery": True, "battery_soc": 50, "have_solar": False, "generation": 0, "temperature": 25}, AdjustResult(OUT.NO_CHANGE, R_NO_SOLAR), R_NO_SOLAR),
+        ({"prioritise_battery": True, "battery_soc": 50, "have_solar": False, "generation": 0, "temperature": 26}, AdjustResult(OUT.NO_CHANGE, R_NO_SOLAR), R_NO_SOLAR),
         (
             {"prioritise_battery": True, "battery_soc": 80, "aircon_mode": AirconMode.COOL, "auto": True, "generation": 6000, "temperature": 25},
             AdjustResult(OUT.NO_CHANGE, R_SOLAR_COOL),

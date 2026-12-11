@@ -86,6 +86,9 @@
       "temperature_cool": {
         "default": "mdi:thermometer-chevron-down"
       },
+      "warm_temperature": {
+        "default": "mdi:thermometer-alert"
+      },
       "afternoon_shade_overlap": {
         "default": "mdi:clock-plus-outline"
       },

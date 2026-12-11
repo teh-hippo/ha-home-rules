@@ -245,6 +245,9 @@
       "temperature_cool": {
         "name": "Cooling Target"
       },
+      "warm_temperature": {
+        "name": "Warm Temperature"
+      },
       "afternoon_shade_overlap": {
         "name": "Afternoon Shade Overlap"
       },

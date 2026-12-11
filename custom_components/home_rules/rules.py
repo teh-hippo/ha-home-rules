@@ -71,9 +71,11 @@ class Comfort(StrEnum):
 
 
 def classify_comfort(temperature: float, ideal: float, threshold: float) -> Comfort:
+    if temperature > threshold:
+        return Comfort.WARM
     if temperature <= ideal:
         return Comfort.COOL
-    return Comfort.COMFORTABLE if temperature <= threshold else Comfort.WARM
+    return Comfort.COMFORTABLE
 
 
 @dataclass
@@ -119,6 +121,7 @@ class RuleParameters:
     stop_at_comfort_temperature: bool = True
     solar_run_on_minutes: float = 60.0
     evaluation_interval: float = 180.0
+    warm_temperature: float = 25.0
 
     @property
     def temperature_range_valid(self) -> bool:
@@ -127,7 +130,7 @@ class RuleParameters:
     def indoor_comfort(self, home: HomeInput) -> Comfort | None:
         if not home.temperature_available or home.temperature is None:
             return None
-        return classify_comfort(home.temperature, self.temperature_cool, self.temperature_threshold)
+        return classify_comfort(home.temperature, self.temperature_cool, self.warm_temperature)
 
 
 @dataclass
@@ -249,11 +252,11 @@ def cooling_blocked_reason(config: RuleParameters, h: HomeInput) -> str | None:
         or not config.temperature_range_valid
         or not h.temperature_available
         or h.temperature is None
-        or h.temperature <= config.temperature_threshold
+        or config.indoor_comfort(h) is not Comfort.WARM
     ):
         return None
     target = _evaluate_target_mode(config, h)
-    if h.battery_discharge <= 0 and h.grid_usage <= 0 and target.output is not None and _battery_priority_reason(h) is None:
+    if h.temperature >= config.temperature_threshold and h.battery_discharge <= 0 and h.grid_usage <= 0 and target.output is not None and _battery_priority_reason(h) is None:
         return None
     return _idle_reason(config, h, target.reason)
 

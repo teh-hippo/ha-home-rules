@@ -101,19 +101,34 @@ async def test_dry_heading_reflects_the_observed_aircon_mode(hass, init_integrat
 
 
 async def test_comfort_sensor_uses_indoor_temperature_thresholds(hass, init_integration) -> None:
-    await init_integration(generation="1000")
+    entry = await init_integration(generation="1000", temperature="25.1")
     sensor = "sensor.home_rules_comfort"
     assert hass.states.get(sensor).state == "warm"
     await hass.services.async_call("select", "select_option", {ATTR_ENTITY_ID: "select.home_rules_control_mode", "option": "automatic"}, blocking=True)
 
-    for temperature, expected, heading in (("24", "comfortable", "Comfy"), ("22", "cool", "Cool"), ("unavailable", "unknown", "Off")):
+    for temperature, expected, heading in (
+        ("25.1", "warm", "Too warm"),
+        ("25", "comfortable", "Comfy"),
+        ("24", "comfortable", "Comfy"),
+        ("22", "cool", "Cool"),
+        ("unavailable", "unknown", "Off"),
+    ):
         hass.states.async_set("sensor.temperature", temperature, {"unit_of_measurement": "°C"})
         await hass.services.async_call("button", "press", {ATTR_ENTITY_ID: "button.home_rules_evaluate_now"}, blocking=True)
         assert hass.states.get(sensor).state == expected
         decision = hass.states.get("sensor.home_rules_decision").attributes
         assert decision["overview_heading"] == heading
-        if expected != "unknown":
+        if expected in ("cool", "comfortable"):
             assert decision["overview_text"] == ""
+
+    await hass.services.async_call("number", "set_value", {ATTR_ENTITY_ID: "number.home_rules_warm_temperature", "value": 26}, blocking=True)
+    assert float(hass.states.get("number.home_rules_comfort_temperature").state) == 24
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    assert float(hass.states.get("number.home_rules_warm_temperature").state) == 26
+    hass.states.async_set("sensor.temperature", "25.5", {"unit_of_measurement": "°C"})
+    await hass.services.async_call("button", "press", {ATTR_ENTITY_ID: "button.home_rules_evaluate_now"}, blocking=True)
+    assert hass.states.get(sensor).state == "comfortable"
+    assert hass.states.get("sensor.home_rules_decision").attributes["overview_heading"] == "Comfy"
 
 
 @pytest.mark.parametrize(("button", "mode", "hours"), [("timer", "timer", 1), ("override", "override", 4)])
@@ -226,7 +241,10 @@ async def test_temperature_updates_adjust_paired_value(hass, loaded_entry, entit
     assert float(hass.states.get(paired_id).state) == value
 
 
-@pytest.mark.parametrize(("entity_id", "value"), [("number.home_rules_comfort_temperature", 15.5), ("number.home_rules_cooling_target", 32.5)])
+@pytest.mark.parametrize(
+    ("entity_id", "value"),
+    [("number.home_rules_comfort_temperature", 15.5), ("number.home_rules_cooling_target", 32.5), ("number.home_rules_warm_temperature", 32.5)],
+)
 async def test_temperature_updates_reject_outside_range(hass, loaded_entry, entity_id: str, value: float) -> None:
     before = hass.states.get(entity_id).state
     with pytest.raises(ServiceValidationError):

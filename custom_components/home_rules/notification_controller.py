@@ -242,9 +242,6 @@ class NotificationController:
                     )
                 )
             else:
-                target = home.automatic_target_temperature or coord.parameters.temperature_cool
-                stop = f"Off: {target:g}°" if coord.stop_at_comfort_temperature else "Until"
-                energy = " / solar loss" if coord.power_policy is c.PowerPolicy.SOLAR_ONLY else " / energy policy"
                 colour = "#26A69A" if home.aircon_mode is AirconMode.DRY else "#03A9F4"
                 candidates.append(
                     ActivityCandidate(
@@ -252,7 +249,7 @@ class NotificationController:
                         run_id,
                         self._payload(
                             mode_title,
-                            f"{stop}{energy}{shade_suffix}",
+                            shade_rec or "",
                             metrics,
                             "mdi:air-conditioner",
                             colour,
