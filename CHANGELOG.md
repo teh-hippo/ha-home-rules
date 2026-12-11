@@ -1,6 +1,14 @@
 # CHANGELOG
 
 
+## v7.3.0 (2026-12-11)
+
+### Features
+
+- Separate warm comfort threshold
+  ([`0466b2f`](https://github.com/teh-hippo/ha-home-rules/commit/0466b2ffed455e3af96820c79e4dace55d6b9790))
+
+
 ## v7.2.1 (2026-12-10)
 
 ### Bug Fixes
