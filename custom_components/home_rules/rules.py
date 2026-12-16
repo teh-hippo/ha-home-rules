@@ -1,6 +1,7 @@
 """Pure decision engine for solar-aware aircon control."""
 
 from dataclasses import dataclass
+from datetime import datetime
 from enum import StrEnum
 from math import isfinite
 from typing import NamedTuple
@@ -98,6 +99,8 @@ class HomeInput:
     someone_home: bool | None = None
     only_cool_when_home: bool = False
     battery_soc: float | None = None
+    battery_full_at: datetime | None = None
+    battery_full_today: bool | None = None
     solar_forecast_recovery: bool | None = None
     grid_available: bool = True
     count_power_tolerance: bool = True

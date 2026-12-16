@@ -21,6 +21,7 @@ _DOMAIN_RULES: dict[str, tuple[tuple[str, ...], str]] = {
     c.CONF_SHADE_MORNING_COVER_ENTITY_ID: (("cover",), "invalid_shade_entity"),
     c.CONF_SHADE_AFTERNOON_COVER_ENTITY_ID: (("cover",), "invalid_shade_entity"),
     c.CONF_SHADE_ROOM_IN_USE_ENTITY_ID: (_SHADE_HOLD_DOMAINS, "invalid_shade_entity"),
+    c.CONF_BATTERY_FULL_TIME_ENTITY_ID: (("sensor",), "invalid_timestamp_entity"),
 }
 _FORECAST_SELECTOR = selector.ConfigEntrySelector(selector.ConfigEntrySelectorConfig(integration="forecast_solar"))
 
@@ -52,6 +53,7 @@ _ENTITY_SPECS: dict[str, tuple[str | list[str], str | None]] = {
     c.CONF_HUMIDITY_ENTITY_ID: ("sensor", "humidity"),
     c.CONF_BATTERY_POWER_ENTITY_ID: ("sensor", "power"),
     c.CONF_BATTERY_SOC_ENTITY_ID: ("sensor", "battery"),
+    c.CONF_BATTERY_FULL_TIME_ENTITY_ID: ("sensor", "timestamp"),
     c.CONF_OCCUPANCY_ENTITY_ID: (list(_OCCUPANCY_DOMAINS), None),
     c.CONF_SHADE_MORNING_COVER_ENTITY_ID: ("cover", None),
     c.CONF_SHADE_AFTERNOON_COVER_ENTITY_ID: ("cover", None),
@@ -98,6 +100,8 @@ def _validate_entities(hass: HomeAssistant, user_input: dict[str, Any], required
                 return {"base": "invalid_power_unit"}
         if key == c.CONF_BATTERY_SOC_ENTITY_ID and unit != "%":
             return {"base": "invalid_percentage_unit"}
+        if key == c.CONF_BATTERY_FULL_TIME_ENTITY_ID and state.attributes.get("device_class") != "timestamp":
+            return {"base": "invalid_timestamp_entity"}
     return {}
 
 

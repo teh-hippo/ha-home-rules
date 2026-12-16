@@ -20,9 +20,11 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.util import dt as dt_util
 
 from . import const as c
+from .decision_text import battery_wait_detail
 from .home_input import HomeInputReader, _InputIssueError, parse_occupancy_state
 from .notification_controller import NotificationController
 from .rules import (
+    R_PRIORITISE_BATTERY,
     R_REACTIVATE_WAIT,
     R_TIMER_EXPIRED,
     AirconMode,
@@ -98,6 +100,7 @@ class CoordinatorData:
     adjustment: HomeOutput = HomeOutput.NO_CHANGE
     decision: str = ""
     overview_reason: str = ""
+    battery_status: str | None = None
     comfort: Comfort | None = None
     next_action: HomeOutput | None = None
     next_action_at: datetime | None = None
@@ -835,6 +838,7 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
                 adjustment=adjustment,
                 decision=f"{mode.value} - {reason}",
                 overview_reason=overview_reason,
+                battery_status=battery_wait_detail(home, now_dt) if overview_reason == R_PRIORITISE_BATTERY else None,
                 comfort=params.indoor_comfort(home),
                 next_action=self._session.pending_action,
                 next_action_at=dt_util.utc_from_timestamp(self._session.pending_at) if self._session.pending_action is not None else None,

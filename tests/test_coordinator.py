@@ -373,14 +373,31 @@ async def test_overview_shows_solar_blocker_before_restart_delay(hass, init_inte
 
 
 async def test_prioritise_battery_latches_for_day_and_resets_on_toggle_or_next_day(hass, init_integration, register_mobile_app, freezer) -> None:
-    from custom_components.home_rules.const import CONF_BATTERY_SOC_ENTITY_ID, CONF_FULL_STATUS_NOTIFICATION_SERVICES, CONF_SMOOTHING_WINDOW
+    from custom_components.home_rules.const import (
+        CONF_BATTERY_FULL_TIME_ENTITY_ID,
+        CONF_BATTERY_SOC_ENTITY_ID,
+        CONF_FULL_STATUS_NOTIFICATION_SERVICES,
+        CONF_SMOOTHING_WINDOW,
+    )
 
     freezer.move_to(FROZEN_TIME)
-    register_mobile_app("mobile_app_test", webhook_id="wh-1", start_key="start-tok")
+    register_mobile_app(
+        "mobile_app_test",
+        webhook_id="wh-1",
+        start_key="start-tok",
+        active_key="activity-tok",
+        expires_at=(FROZEN_TIME + timedelta(hours=8)).timestamp(),
+    )
     notify_calls = async_mock_service(hass, "notify", "mobile_app_test")
     set_mode_calls = async_mock_service(hass, "climate", "set_hvac_mode")
     async_mock_service(hass, "climate", "set_temperature")
     hass.states.async_set("sensor.battery_soc", "80", {"unit_of_measurement": "%"})
+    full_at = dt_util.utcnow() + timedelta(minutes=22)
+    hass.states.async_set(
+        "sensor.battery_full_time",
+        full_at.isoformat(),
+        {"device_class": "timestamp", "forecast_date": dt_util.now().date().isoformat(), "reaches_full": True},
+    )
     hass.states.async_set("zone.home", "1", {"persons": ["person.sena"]})
 
     entry = await init_integration(
@@ -389,6 +406,7 @@ async def test_prioritise_battery_latches_for_day_and_resets_on_toggle_or_next_d
         temperature="26",
         options={
             CONF_BATTERY_SOC_ENTITY_ID: "sensor.battery_soc",
+            CONF_BATTERY_FULL_TIME_ENTITY_ID: "sensor.battery_full_time",
             CONF_SMOOTHING_WINDOW: 0,
             CONF_FULL_STATUS_NOTIFICATION_SERVICES: ["notify.mobile_app_test"],
         },
@@ -399,9 +417,29 @@ async def test_prioritise_battery_latches_for_day_and_resets_on_toggle_or_next_d
 
     assert not set_mode_calls
     assert hass.states.get("sensor.home_rules_decision").attributes["reason"] == "Prioritising battery charging"
-    assert hass.states.get("sensor.home_rules_decision").attributes["overview_text"] == "Battery charging.\nCooling on hold."
+    assert hass.states.get("sensor.home_rules_decision").attributes["overview_text"] == "Battery charging.\nfull in ~25 min"
     assert hass.states.get("sensor.home_rules_decision").attributes["overview_heading"] == "Too warm"
-    assert notify_calls[-1].data["message"] == "Turn on aircon for 1 hr · Prioritising battery charging"
+    assert notify_calls[-1].data["message"] == "Waiting for battery · full in ~25 min"
+
+    hass.states.async_set(
+        "sensor.battery_full_time",
+        full_at.isoformat(),
+        {"device_class": "timestamp", "forecast_date": dt_util.now().date().isoformat(), "reaches_full": False},
+    )
+    assert hass.states.get("sensor.battery_full_time").attributes["reaches_full"] is False
+    await hass.services.async_call("button", "press", {"entity_id": "button.home_rules_evaluate_now"}, blocking=True)
+    assert notify_calls[-1].data["message"] == "Waiting for battery · won't be full today · 80% charged"
+    assert hass.states.get("sensor.home_rules_decision").attributes["overview_text"] == "Battery charging.\nwon't be full today · 80% charged"
+
+    freezer.tick(timedelta(minutes=31))
+    await hass.services.async_call("button", "press", {"entity_id": "button.home_rules_evaluate_now"}, blocking=True)
+    assert notify_calls[-1].data["message"] == "Waiting for battery · 80% charged"
+    assert hass.states.get("sensor.home_rules_decision").attributes["overview_text"] == "Battery charging.\n80% charged"
+
+    hass.states.async_set("sensor.battery_full_time", "2026-99-31T12:30:00+00:00", {"device_class": "timestamp"})
+    await hass.services.async_call("button", "press", {"entity_id": "button.home_rules_evaluate_now"}, blocking=True)
+    assert hass.states.get("sensor.home_rules_decision").attributes["overview_text"] == "Battery charging.\n80% charged"
+    assert entry.runtime_data.last_evaluation["fallback_inputs"]["battery_full_time"] == "invalid"
 
     # Hitting 100% latches today and triggers cooling immediately via the SoC listener.
     hass.states.async_set("sensor.battery_soc", "100", {"unit_of_measurement": "%"})

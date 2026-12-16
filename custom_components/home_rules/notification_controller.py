@@ -9,7 +9,8 @@ from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 from homeassistant.util import dt as dt_util
 
 from . import const as c
-from .rules import AirconMode, HomeInput, HomeOutput, cooling_blocked_reason
+from .decision_text import battery_wait_detail
+from .rules import R_PRIORITISE_BATTERY, AirconMode, HomeInput, HomeOutput, cooling_blocked_reason
 from .shade_rules import ShadePhase
 
 if TYPE_CHECKING:
@@ -300,13 +301,18 @@ class NotificationController:
             ):
                 mins = int(coord._aircon_timer_duration().total_seconds() // 60)
                 dur = f"{mins // 60} hr" if mins % 60 == 0 else f"{mins} min"
+                message = (
+                    f"Waiting for battery · {battery_wait_detail(home, dt_util.utc_from_timestamp(now))}"
+                    if blocked_reason == R_PRIORITISE_BATTERY
+                    else f"Turn on aircon for {dur} · {blocked_reason}"
+                )
                 candidates.append(
                     ActivityCandidate(
                         "warm_prompt",
                         "warm_prompt",
                         self._payload(
                             "Warm inside",
-                            f"Turn on aircon for {dur} · {blocked_reason}",
+                            message,
                             metrics,
                             "mdi:thermometer-alert",
                             "#EF6C00",

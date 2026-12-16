@@ -125,6 +125,33 @@ class HomeInputReader:
         if battery_soc is not None:
             coord._note_battery_soc(battery_soc)
 
+        battery_full_at: datetime | None = None
+        battery_full_today: bool | None = None
+        full_time = self.optional_state(c.CONF_BATTERY_FULL_TIME_ENTITY_ID, "battery_full_time")
+        if full_time is not None:
+            now = dt_util.utcnow()
+            interval = float(coord.config_entry.options.get(c.CONF_EVAL_INTERVAL, c.DEFAULT_EVAL_INTERVAL))
+            freshness = max(timedelta(minutes=30), timedelta(seconds=interval * 3))
+            forecast_date = full_time.attributes.get("forecast_date")
+            fresh = now - full_time.last_updated <= freshness and (forecast_date is None or str(forecast_date) == dt_util.now().date().isoformat())
+            eta = None
+            with suppress(ValueError):
+                eta = dt_util.parse_datetime(full_time.state)
+            if fresh:
+                if full_time.attributes.get("reaches_full") is False:
+                    battery_full_today = False
+                elif eta is not None:
+                    eta = dt_util.as_utc(eta)
+                    if eta > now and dt_util.as_local(eta).date() == dt_util.now().date():
+                        battery_full_at = eta
+                        battery_full_today = True
+                    elif eta > now:
+                        battery_full_today = False
+                else:
+                    coord._fallback_inputs["battery_full_time"] = "invalid"
+            else:
+                coord._fallback_inputs["battery_full_time"] = "stale"
+
         mode = AirconMode.UNKNOWN
         with suppress(ValueError):
             mode = AirconMode(str(climate.state).lower().strip())
@@ -168,6 +195,8 @@ class HomeInputReader:
                 someone_home=someone_home,
                 only_cool_when_home=coord.only_cool_when_home,
                 battery_soc=battery_soc,
+                battery_full_at=battery_full_at,
+                battery_full_today=battery_full_today,
                 grid_available=grid_live,
                 timer_expired=coord._aircon_timer_finishes_at is not None and timer is None,
                 battery_charging=battery is not None and isfinite(battery_power) and battery_power < -c.BATTERY_DISCHARGE_TOLERANCE,
