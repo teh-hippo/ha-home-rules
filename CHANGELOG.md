@@ -1,6 +1,14 @@
 # CHANGELOG
 
 
+## v7.4.1 (2026-12-16)
+
+### Bug Fixes
+
+- Put the battery ETA first in Live Activity
+  ([`f3eb6ba`](https://github.com/teh-hippo/ha-home-rules/commit/f3eb6ba813fe69bbd96e3b57e287afab1fa617e4))
+
+
 ## v7.4.0 (2026-12-16)
 
 ### Bug Fixes
