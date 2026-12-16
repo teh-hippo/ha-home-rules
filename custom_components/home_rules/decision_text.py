@@ -27,12 +27,12 @@ def overview_heading(control_mode: ControlMode, aircon_mode: AirconMode, comfort
 def battery_wait_detail(home: HomeInput, now: datetime) -> str:
     charge = f"{home.battery_soc:.0f}% charged" if home.battery_soc is not None else "charging"
     if home.battery_full_today is False:
-        return f"won't be full today · {charge}"
+        return f"Won't fill today · {charge}"
     if home.battery_full_at is not None and home.battery_full_at > now:
         minutes = ceil((home.battery_full_at - now).total_seconds() / 300) * 5
         hours, remainder = divmod(minutes, 60)
         estimate = f"{hours} hr {remainder} min" if hours and remainder else f"{hours} hr" if hours else f"{remainder} min"
-        return f"full in ~{estimate}"
+        return f"~{estimate} to full"
     return charge
 
 

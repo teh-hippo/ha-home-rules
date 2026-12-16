@@ -417,9 +417,10 @@ async def test_prioritise_battery_latches_for_day_and_resets_on_toggle_or_next_d
 
     assert not set_mode_calls
     assert hass.states.get("sensor.home_rules_decision").attributes["reason"] == "Prioritising battery charging"
-    assert hass.states.get("sensor.home_rules_decision").attributes["overview_text"] == "Battery charging.\nfull in ~25 min"
+    assert hass.states.get("sensor.home_rules_decision").attributes["overview_text"] == "Battery charging.\n~25 min to full"
     assert hass.states.get("sensor.home_rules_decision").attributes["overview_heading"] == "Too warm"
-    assert notify_calls[-1].data["message"] == "Waiting for battery · full in ~25 min"
+    assert notify_calls[-1].data["title"] == "Battery wait"
+    assert notify_calls[-1].data["message"] == "~25 min to full"
 
     hass.states.async_set(
         "sensor.battery_full_time",
@@ -428,12 +429,12 @@ async def test_prioritise_battery_latches_for_day_and_resets_on_toggle_or_next_d
     )
     assert hass.states.get("sensor.battery_full_time").attributes["reaches_full"] is False
     await hass.services.async_call("button", "press", {"entity_id": "button.home_rules_evaluate_now"}, blocking=True)
-    assert notify_calls[-1].data["message"] == "Waiting for battery · won't be full today · 80% charged"
-    assert hass.states.get("sensor.home_rules_decision").attributes["overview_text"] == "Battery charging.\nwon't be full today · 80% charged"
+    assert notify_calls[-1].data["message"] == "Won't fill today · 80% charged"
+    assert hass.states.get("sensor.home_rules_decision").attributes["overview_text"] == "Battery charging.\nWon't fill today · 80% charged"
 
     freezer.tick(timedelta(minutes=31))
     await hass.services.async_call("button", "press", {"entity_id": "button.home_rules_evaluate_now"}, blocking=True)
-    assert notify_calls[-1].data["message"] == "Waiting for battery · 80% charged"
+    assert notify_calls[-1].data["message"] == "80% charged"
     assert hass.states.get("sensor.home_rules_decision").attributes["overview_text"] == "Battery charging.\n80% charged"
 
     hass.states.async_set("sensor.battery_full_time", "2026-99-31T12:30:00+00:00", {"device_class": "timestamp"})

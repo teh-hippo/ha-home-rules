@@ -299,19 +299,20 @@ class NotificationController:
                 and coord.confirmed_home
                 and (blocked_reason := cooling_blocked_reason(coord.parameters, home)) is not None
             ):
-                mins = int(coord._aircon_timer_duration().total_seconds() // 60)
-                dur = f"{mins // 60} hr" if mins % 60 == 0 else f"{mins} min"
-                message = (
-                    f"Waiting for battery · {battery_wait_detail(home, dt_util.utc_from_timestamp(now))}"
-                    if blocked_reason == R_PRIORITISE_BATTERY
-                    else f"Turn on aircon for {dur} · {blocked_reason}"
-                )
+                if blocked_reason == R_PRIORITISE_BATTERY:
+                    title = "Battery wait"
+                    message = battery_wait_detail(home, dt_util.utc_from_timestamp(now))
+                else:
+                    title = "Warm inside"
+                    mins = int(coord._aircon_timer_duration().total_seconds() // 60)
+                    dur = f"{mins // 60} hr" if mins % 60 == 0 else f"{mins} min"
+                    message = f"Turn on aircon for {dur} · {blocked_reason}"
                 candidates.append(
                     ActivityCandidate(
                         "warm_prompt",
                         "warm_prompt",
                         self._payload(
-                            "Warm inside",
+                            title,
                             message,
                             metrics,
                             "mdi:thermometer-alert",
