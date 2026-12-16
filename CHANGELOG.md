@@ -1,6 +1,14 @@
 # CHANGELOG
 
 
+## v7.5.0 (2026-12-16)
+
+### Features
+
+- Show battery charge and discharge status
+  ([`7872cf7`](https://github.com/teh-hippo/ha-home-rules/commit/7872cf7f7370ce03513a79ea64f40b272ec036c0))
+
+
 ## v7.4.1 (2026-12-16)
 
 ### Bug Fixes
