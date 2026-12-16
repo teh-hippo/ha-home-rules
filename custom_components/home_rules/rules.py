@@ -109,6 +109,16 @@ class HomeInput:
     prioritise_battery: bool = False
     automatic_target_temperature: float | None = None
     timed_run: HomeOutput | None = None
+    battery_power: float | None = None
+    battery_runtime: float | None = None
+
+    @property
+    def battery_flow(self) -> str:
+        if self.battery_power is None:
+            return "unknown"
+        if self.battery_charging:
+            return "charging"
+        return "discharging" if self.battery_discharge > 0 else "idle"
 
 
 @dataclass

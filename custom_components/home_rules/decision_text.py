@@ -24,16 +24,41 @@ def overview_heading(control_mode: ControlMode, aircon_mode: AirconMode, comfort
     return _AIRCON_HEADINGS.get(aircon_mode, ("Aircon --", "normal"))
 
 
+def _estimate(seconds: float) -> str:
+    hours, minutes = divmod(ceil(seconds / 300) * 5, 60)
+    return f"{hours}h {minutes}m" if hours and minutes else f"{hours}h" if hours else f"{minutes}m"
+
+
+def _seconds_to_full(home: HomeInput, now: datetime) -> float | None:
+    if home.battery_full_today is not False and home.battery_full_at is not None and home.battery_full_at > now:
+        return (home.battery_full_at - now).total_seconds()
+    return None
+
+
+def battery_estimate_seconds(home: HomeInput, now: datetime) -> float | None:
+    if home.battery_flow == "charging":
+        return _seconds_to_full(home, now)
+    return home.battery_runtime if home.battery_flow == "discharging" else None
+
+
 def battery_wait_detail(home: HomeInput, now: datetime) -> str:
     charge = f"{home.battery_soc:.0f}% charged" if home.battery_soc is not None else "charging"
     if home.battery_full_today is False:
         return f"Won't fill today · {charge}"
-    if home.battery_full_at is not None and home.battery_full_at > now:
-        minutes = ceil((home.battery_full_at - now).total_seconds() / 300) * 5
-        hours, remainder = divmod(minutes, 60)
-        estimate = f"{hours} hr {remainder} min" if hours and remainder else f"{hours} hr" if hours else f"{remainder} min"
-        return f"~{estimate} to full"
-    return charge
+    seconds = _seconds_to_full(home, now)
+    return f"~{_estimate(seconds)} to full" if seconds is not None else charge
+
+
+def battery_status_text(home: HomeInput, now: datetime) -> str:
+    if home.battery_power is None:
+        return ""
+    if home.battery_flow == "idle":
+        return "Battery idle"
+    charging = home.battery_flow == "charging"
+    power = f"{abs(home.battery_power) / 1000:.1f} kW {'in' if charging else 'out'}"
+    seconds = battery_estimate_seconds(home, now)
+    estimate = f"~{_estimate(seconds)} {'to full' if charging else 'left'}" if seconds is not None else None
+    return " · ".join(filter(None, (power, estimate)))
 
 
 def overview_text(
@@ -43,7 +68,7 @@ def overview_text(
     reason: str,
     comfort: Comfort | None,
     timer_seconds: float | None = None,
-    battery_status: str | None = None,
+    battery_wait: str | None = None,
 ) -> str:
     if control_mode in (ControlMode.MONITOR, ControlMode.DISABLED):
         return "Auto disabled"
@@ -58,7 +83,7 @@ def overview_text(
     if aircon_mode is AirconMode.OFF and comfort in (Comfort.COOL, Comfort.COMFORTABLE):
         return ""
     if reason == R_PRIORITISE_BATTERY:
-        return f"Battery charging.\n{battery_status or 'Cooling on hold.'}"
+        return f"Battery charging.\n{battery_wait or 'Cooling on hold.'}"
     if aircon_mode is AirconMode.OFF and reason in (R_NO_SOLAR, R_INSUFFICIENT_SOLAR):
         return "Waiting for solar."
     if reason == R_REACTIVATE_WAIT:

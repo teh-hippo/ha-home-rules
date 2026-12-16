@@ -417,10 +417,10 @@ async def test_prioritise_battery_latches_for_day_and_resets_on_toggle_or_next_d
 
     assert not set_mode_calls
     assert hass.states.get("sensor.home_rules_decision").attributes["reason"] == "Prioritising battery charging"
-    assert hass.states.get("sensor.home_rules_decision").attributes["overview_text"] == "Battery charging.\n~25 min to full"
+    assert hass.states.get("sensor.home_rules_decision").attributes["overview_text"] == "Battery charging.\n~25m to full"
     assert hass.states.get("sensor.home_rules_decision").attributes["overview_heading"] == "Too warm"
     assert notify_calls[-1].data["title"] == "Battery wait"
-    assert notify_calls[-1].data["message"] == "~25 min to full"
+    assert notify_calls[-1].data["message"] == "~25m to full"
 
     hass.states.async_set(
         "sensor.battery_full_time",

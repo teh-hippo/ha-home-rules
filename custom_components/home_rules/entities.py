@@ -174,7 +174,11 @@ class HomeRulesDecisionSensor(HomeRulesSensor):
             **{k: last[k] for k in _DECISION_ATTRS if k in last},
             "overview_heading": heading,
             "overview_heading_tone": tone,
-            "overview_text": overview_text(control, data.mode, data.aircon_mode, data.overview_reason, data.comfort, timer_seconds, data.battery_status),
+            "battery_flow": data.battery_flow,
+            "battery_status": data.battery_status,
+            "battery_power_kw": data.battery_power_kw,
+            "battery_estimate_minutes": data.battery_estimate_minutes,
+            "overview_text": overview_text(control, data.mode, data.aircon_mode, data.overview_reason, data.comfort, timer_seconds, data.battery_wait),
         }
 
 

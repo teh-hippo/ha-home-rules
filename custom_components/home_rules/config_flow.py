@@ -8,6 +8,7 @@ from homeassistant.data_entry_flow import section
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import selector
 from homeassistant.helpers.selector import SelectOptionDict
+from homeassistant.util.unit_conversion import DurationConverter
 
 from . import const as c
 from .notification_controller import mobile_app_live_activity_support
@@ -22,6 +23,7 @@ _DOMAIN_RULES: dict[str, tuple[tuple[str, ...], str]] = {
     c.CONF_SHADE_AFTERNOON_COVER_ENTITY_ID: (("cover",), "invalid_shade_entity"),
     c.CONF_SHADE_ROOM_IN_USE_ENTITY_ID: (_SHADE_HOLD_DOMAINS, "invalid_shade_entity"),
     c.CONF_BATTERY_FULL_TIME_ENTITY_ID: (("sensor",), "invalid_timestamp_entity"),
+    c.CONF_BATTERY_RUNTIME_ENTITY_ID: (("sensor",), "invalid_duration_entity"),
 }
 _FORECAST_SELECTOR = selector.ConfigEntrySelector(selector.ConfigEntrySelectorConfig(integration="forecast_solar"))
 
@@ -54,6 +56,7 @@ _ENTITY_SPECS: dict[str, tuple[str | list[str], str | None]] = {
     c.CONF_BATTERY_POWER_ENTITY_ID: ("sensor", "power"),
     c.CONF_BATTERY_SOC_ENTITY_ID: ("sensor", "battery"),
     c.CONF_BATTERY_FULL_TIME_ENTITY_ID: ("sensor", "timestamp"),
+    c.CONF_BATTERY_RUNTIME_ENTITY_ID: ("sensor", "duration"),
     c.CONF_OCCUPANCY_ENTITY_ID: (list(_OCCUPANCY_DOMAINS), None),
     c.CONF_SHADE_MORNING_COVER_ENTITY_ID: ("cover", None),
     c.CONF_SHADE_AFTERNOON_COVER_ENTITY_ID: ("cover", None),
@@ -102,6 +105,8 @@ def _validate_entities(hass: HomeAssistant, user_input: dict[str, Any], required
             return {"base": "invalid_percentage_unit"}
         if key == c.CONF_BATTERY_FULL_TIME_ENTITY_ID and state.attributes.get("device_class") != "timestamp":
             return {"base": "invalid_timestamp_entity"}
+        if key == c.CONF_BATTERY_RUNTIME_ENTITY_ID and unit not in DurationConverter.VALID_UNITS:
+            return {"base": "invalid_duration_entity"}
     return {}
 
 

@@ -5,11 +5,11 @@ from datetime import datetime, timedelta
 from math import isfinite
 from typing import TYPE_CHECKING
 
-from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT, STATE_HOME, STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN, UnitOfPower, UnitOfTemperature
+from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT, STATE_HOME, STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN, UnitOfPower, UnitOfTemperature, UnitOfTime
 from homeassistant.core import State
 from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 from homeassistant.util import dt as dt_util
-from homeassistant.util.unit_conversion import PowerConverter, TemperatureConverter
+from homeassistant.util.unit_conversion import DurationConverter, PowerConverter, TemperatureConverter
 
 from . import const as c
 from .rules import AirconMode, HomeInput, RuleParameters
@@ -125,6 +125,15 @@ class HomeInputReader:
         if battery_soc is not None:
             coord._note_battery_soc(battery_soc)
 
+        battery_runtime: float | None = None
+        if (runtime := self.optional_state(c.CONF_BATTERY_RUNTIME_ENTITY_ID, "battery_runtime")) is not None:
+            try:
+                unit = str(runtime.attributes.get(ATTR_UNIT_OF_MEASUREMENT, "")).strip()
+                seconds = DurationConverter.convert(float(runtime.state), unit, UnitOfTime.SECONDS)
+                battery_runtime = seconds if isfinite(seconds) and seconds > 0 else None
+            except ValueError, HomeAssistantError:
+                coord._fallback_inputs["battery_runtime"] = "invalid"
+
         battery_full_at: datetime | None = None
         battery_full_today: bool | None = None
         full_time = self.optional_state(c.CONF_BATTERY_FULL_TIME_ENTITY_ID, "battery_full_time")
@@ -203,6 +212,8 @@ class HomeInputReader:
                 prioritise_battery=coord._battery_priority_pending(),
                 automatic_target_temperature=coord._adjusted_setpoint if coord._auto_mode else None,
                 timed_run=coord._timed_run,
+                battery_power=battery_power if battery is not None and isfinite(battery_power) else None,
+                battery_runtime=battery_runtime,
             ),
             timer,
         )

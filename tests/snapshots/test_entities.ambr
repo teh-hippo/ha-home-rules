@@ -967,6 +967,10 @@
 # name: test_platform_entities_snapshot[sensor][sensor.home_rules_decision-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
+      'battery_estimate_minutes': None,
+      'battery_flow': 'unknown',
+      'battery_power_kw': None,
+      'battery_status': '',
       'control_mode': 'monitor',
       'fallback_inputs': dict({
       }),

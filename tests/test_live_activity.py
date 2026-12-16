@@ -82,6 +82,50 @@ async def test_automatic_activity_omits_stop_conditions_but_keeps_shade(hass, in
     assert candidate.payload["message"] == "Recommend: Close curtain"
 
 
+async def test_running_activity_and_decision_share_battery_status(hass, init_integration, virtual_climates, register_mobile_app, freezer) -> None:
+    from custom_components.home_rules.const import CONF_BATTERY_FULL_TIME_ENTITY_ID, CONF_BATTERY_POWER_ENTITY_ID, CONF_BATTERY_RUNTIME_ENTITY_ID
+
+    register_mobile_app("mobile_app_test", active_key="tok", expires_at=(dt_util.utcnow() + timedelta(hours=8)).timestamp())
+    calls = async_mock_service(hass, "notify", "mobile_app_test")
+    (climate,) = await virtual_climates()
+    hass.states.async_set("sensor.battery_power", "-1876", {"unit_of_measurement": "W"})
+    hass.states.async_set("sensor.battery_runtime", "0", {"unit_of_measurement": "min", "device_class": "duration"})
+    full_at = (dt_util.utcnow() + timedelta(minutes=22)).isoformat()
+    hass.states.async_set("sensor.battery_full_time", full_at, {"device_class": "timestamp", "reaches_full": True})
+    options = {
+        **_opts(),
+        CONF_BATTERY_POWER_ENTITY_ID: "sensor.battery_power",
+        CONF_BATTERY_RUNTIME_ENTITY_ID: "sensor.battery_runtime",
+        CONF_BATTERY_FULL_TIME_ENTITY_ID: "sensor.battery_full_time",
+    }
+    await init_integration(climate_entity=climate.entity_id, generation="6000", temperature="28", options=options)
+    await hass.services.async_call("select", "select_option", {"entity_id": "select.home_rules_control_mode", "option": "automatic"}, blocking=True)
+    evaluate = {"entity_id": "button.home_rules_evaluate_now"}
+    await hass.services.async_call("button", "press", evaluate, blocking=True)
+    decision = hass.states.get("sensor.home_rules_decision").attributes
+    assert calls[-1].data["message"] == decision["battery_status"] == "1.9 kW in · ~25m to full"
+    assert (decision["battery_flow"], decision["battery_power_kw"], decision["battery_estimate_minutes"]) == ("charging", 1.88, 22)
+
+    sent = len(calls)
+    hass.states.async_set("sensor.battery_power", "-1700", {"unit_of_measurement": "W"})
+    await hass.services.async_call("button", "press", evaluate, blocking=True)
+    assert len(calls) == sent
+
+    for watts, runtime, flow, kw, minutes, status in (
+        ("100", "0", "idle", 0.1, None, "Battery idle"),
+        ("1600", "830", "discharging", 1.6, 830, "1.6 kW out · ~13h 50m left"),
+        ("1600", "0", "discharging", 1.6, None, "1.6 kW out"),
+        ("unavailable", "0", "unknown", None, None, ""),
+    ):
+        freezer.tick(timedelta(minutes=4))
+        hass.states.async_set("sensor.battery_power", watts, {"unit_of_measurement": "W"})
+        hass.states.async_set("sensor.battery_runtime", runtime, {"unit_of_measurement": "min", "device_class": "duration"})
+        await hass.services.async_call("button", "press", evaluate, blocking=True)
+        decision = hass.states.get("sensor.home_rules_decision").attributes
+        assert calls[-1].data["message"] == decision["battery_status"] == status
+        assert (decision["battery_flow"], decision["battery_power_kw"], decision["battery_estimate_minutes"]) == (flow, kw, minutes)
+
+
 async def test_override_takes_over_auto_and_ends_at_ideal_even_with_maintain(hass, init_integration, virtual_climates, register_mobile_app, freezer) -> None:
     from custom_components.home_rules.const import CONF_BATTERY_SOC_ENTITY_ID, NOTIFICATION_TAG_TIMER
 

@@ -114,6 +114,19 @@ It never starts cooling or controls an inverter reserve.
 
 Battery discharge up to 100 W is treated as noise.
 Battery power should be positive when discharging; use the invert option if the selected sensor reports the opposite sign.
+Optionally select a **Battery runtime remaining sensor** (any duration unit) for discharge estimates.
+During untimed cooling and drying, the Live Activity shows battery power and a direction-specific estimate, such as `1.9 kW in · ~25m to full` or `1.6 kW out · ~13h 50m left`.
+The estimate is omitted when the forecast is stale, the battery won't fill today, or runtime is zero, and battery-only changes are rate-limited to the evaluation interval.
+`sensor.home_rules_decision` exposes the same battery state for displays such as ESPHome, so they don't need to recalculate it:
+
+| Attribute | Value |
+| --- | --- |
+| `battery_status` | Ready-made text, as shown in the Live Activity |
+| `battery_flow` | `charging`, `discharging`, `idle` (within ±100 W), or `unknown` (no usable reading) |
+| `battery_power_kw` | Battery power in kW, always positive; `battery_flow` gives the direction |
+| `battery_estimate_minutes` | Minutes until full while charging, or until empty while discharging; `null` without a usable estimate |
+
+Import text attributes with a [Home Assistant text sensor](https://esphome.io/components/text_sensor/homeassistant/) and numeric attributes with a [Home Assistant sensor](https://esphome.io/components/sensor/homeassistant/).
 Enabling **Prioritise Battery** holds automatic cooling starts until the battery reaches 100% once per day (resetting the next day or when toggled), while still showing the warm-house Live Activity prompt if indoor temperature exceeds **Comfort Temperature**.
 Optionally select a timestamp **Battery expected full-time sensor** to show a rounded ETA in the Live Activity and decision status; stale or unavailable forecasts fall back to the current charge percentage.
 

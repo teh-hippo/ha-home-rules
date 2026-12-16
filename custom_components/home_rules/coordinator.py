@@ -6,7 +6,7 @@ from copy import deepcopy
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
 from functools import partial
-from math import isfinite
+from math import ceil, isfinite
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -20,7 +20,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.util import dt as dt_util
 
 from . import const as c
-from .decision_text import battery_wait_detail
+from .decision_text import battery_estimate_seconds, battery_status_text, battery_wait_detail
 from .home_input import HomeInputReader, _InputIssueError, parse_occupancy_state
 from .notification_controller import NotificationController
 from .rules import (
@@ -100,7 +100,11 @@ class CoordinatorData:
     adjustment: HomeOutput = HomeOutput.NO_CHANGE
     decision: str = ""
     overview_reason: str = ""
-    battery_status: str | None = None
+    battery_wait: str | None = None
+    battery_flow: str = "unknown"
+    battery_status: str = ""
+    battery_power_kw: float | None = None
+    battery_estimate_minutes: int | None = None
     comfort: Comfort | None = None
     next_action: HomeOutput | None = None
     next_action_at: datetime | None = None
@@ -838,7 +842,11 @@ class HomeRulesCoordinator(DataUpdateCoordinator[CoordinatorData]):
                 adjustment=adjustment,
                 decision=f"{mode.value} - {reason}",
                 overview_reason=overview_reason,
-                battery_status=battery_wait_detail(home, now_dt) if overview_reason == R_PRIORITISE_BATTERY else None,
+                battery_wait=battery_wait_detail(home, now_dt) if overview_reason == R_PRIORITISE_BATTERY else None,
+                battery_flow=home.battery_flow,
+                battery_status=battery_status_text(home, now_dt),
+                battery_power_kw=round(abs(home.battery_power) / 1000, 2) if home.battery_power is not None else None,
+                battery_estimate_minutes=ceil(seconds / 60) if (seconds := battery_estimate_seconds(home, now_dt)) is not None else None,
                 comfort=params.indoor_comfort(home),
                 next_action=self._session.pending_action,
                 next_action_at=dt_util.utc_from_timestamp(self._session.pending_at) if self._session.pending_action is not None else None,

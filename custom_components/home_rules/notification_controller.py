@@ -9,7 +9,7 @@ from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 from homeassistant.util import dt as dt_util
 
 from . import const as c
-from .decision_text import battery_wait_detail
+from .decision_text import battery_status_text, battery_wait_detail
 from .rules import R_PRIORITISE_BATTERY, AirconMode, HomeInput, HomeOutput, cooling_blocked_reason
 from .shade_rules import ShadePhase
 
@@ -28,6 +28,7 @@ class ActivityCandidate:
     episode: str
     payload: dict[str, Any]
     required_run_id: str | None = None
+    live_message: bool = False
 
 
 @dataclass(slots=True)
@@ -244,18 +245,20 @@ class NotificationController:
                 )
             else:
                 colour = "#26A69A" if home.aircon_mode is AirconMode.DRY else "#03A9F4"
+                message = " · ".join(filter(None, (battery_status_text(home, dt_util.utc_from_timestamp(now)), shade_rec)))
                 candidates.append(
                     ActivityCandidate(
                         "aircon",
                         run_id,
                         self._payload(
                             mode_title,
-                            shade_rec or "",
+                            message,
                             metrics,
                             "mdi:air-conditioner",
                             colour,
                             0.8,
                         ),
+                        live_message=True,
                     )
                 )
         else:
@@ -478,7 +481,7 @@ class NotificationController:
             await self.coordinator._save_state()
 
     async def _update_candidate(self, service: str, state: LiveActivityState, candidate: ActivityCandidate, now: float) -> None:
-        discrete_changed = self._without_metrics(candidate.payload) != self._without_metrics(state.attempted_payload)
+        discrete_changed = self._without_metrics(candidate.payload, candidate.live_message) != self._without_metrics(state.attempted_payload, candidate.live_message)
         skip_send = candidate.payload == state.attempted_payload or (not discrete_changed and now - state.last_attempted_at < self._metric_interval())
         if skip_send:
             if (state.kind, state.episode) != (candidate.kind, candidate.episode):
@@ -502,8 +505,10 @@ class NotificationController:
         return sent
 
     @staticmethod
-    def _without_metrics(payload: dict[str, Any]) -> dict[str, Any]:
+    def _without_metrics(payload: dict[str, Any], live_message: bool) -> dict[str, Any]:
         result = deepcopy(payload)
+        if live_message:
+            result.pop("message", None)
         if isinstance(data := result.get("data"), dict):
             data.pop("critical_text", None)
             data.pop("progress", None)

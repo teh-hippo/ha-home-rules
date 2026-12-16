@@ -173,6 +173,7 @@ async def test_options_flow_selectors_exclude_own_entities_and_filter_mobile_app
 async def test_options_flow_updates_values_shade_section_and_drops_stale_keys(hass: HomeAssistant, mock_entry, register_mobile_app) -> None:
     from custom_components.home_rules.const import (
         CONF_BATTERY_FULL_TIME_ENTITY_ID,
+        CONF_BATTERY_RUNTIME_ENTITY_ID,
         CONF_BATTERY_SOC_ENTITY_ID,
         CONF_FULL_STATUS_NOTIFICATION_SERVICES,
         CONF_OCCUPANCY_ENTITY_ID,
@@ -192,6 +193,7 @@ async def test_options_flow_updates_values_shade_section_and_drops_stale_keys(ha
     register_mobile_app("mobile_app_hippo16s", webhook_id="w1", start_key="tok")
     hass.states.async_set("sensor.battery_soc", "100", {"unit_of_measurement": "%"})
     hass.states.async_set("sensor.battery_full_time", "2026-12-02T03:30:00+00:00", {"device_class": "timestamp"})
+    hass.states.async_set("sensor.battery_runtime", "830", {"device_class": "duration", "unit_of_measurement": "min"})
     hass.states.async_set("binary_sensor.home_occupied", "on")
     hass.states.async_set("cover.verandah", "open")
     hass.states.async_set("cover.backyard", "open")
@@ -202,6 +204,7 @@ async def test_options_flow_updates_values_shade_section_and_drops_stale_keys(ha
     user_input = _valid_options_input() | {
         CONF_BATTERY_SOC_ENTITY_ID: "sensor.battery_soc",
         CONF_BATTERY_FULL_TIME_ENTITY_ID: "sensor.battery_full_time",
+        CONF_BATTERY_RUNTIME_ENTITY_ID: "sensor.battery_runtime",
         CONF_OCCUPANCY_ENTITY_ID: "binary_sensor.home_occupied",
         CONF_SOLAR_RECOVERY_FORECAST_CONFIG_ENTRY_ID: "forecast-entry",
         CONF_FULL_STATUS_NOTIFICATION_SERVICES: ["notify.mobile_app_hippo16s"],
@@ -217,6 +220,7 @@ async def test_options_flow_updates_values_shade_section_and_drops_stale_keys(ha
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"][CONF_SHADE_ROOM_IN_USE_ENTITY_ID] == "light.dream_tv"
     assert result["data"][CONF_BATTERY_FULL_TIME_ENTITY_ID] == "sensor.battery_full_time"
+    assert result["data"][CONF_BATTERY_RUNTIME_ENTITY_ID] == "sensor.battery_runtime"
     assert CONF_SHADE_SECTION not in result["data"]
     assert "temperature_threshold" not in result["data"]
     assert "humidity_threshold" not in result["data"]
@@ -230,7 +234,7 @@ async def test_options_flow_updates_values_shade_section_and_drops_stale_keys(ha
 
 
 async def test_options_flow_rejects_bad_battery_unit_and_missing_entity(hass: HomeAssistant, mock_entry) -> None:
-    from custom_components.home_rules.const import CONF_BATTERY_FULL_TIME_ENTITY_ID, CONF_BATTERY_SOC_ENTITY_ID, CONF_CLIMATE_ENTITY_ID
+    from custom_components.home_rules.const import CONF_BATTERY_FULL_TIME_ENTITY_ID, CONF_BATTERY_RUNTIME_ENTITY_ID, CONF_BATTERY_SOC_ENTITY_ID, CONF_CLIMATE_ENTITY_ID
 
     hass.states.async_set("sensor.battery_soc", "100", {"unit_of_measurement": "V"})
     result = await hass.config_entries.options.async_init(mock_entry.entry_id)
@@ -243,6 +247,12 @@ async def test_options_flow_rejects_bad_battery_unit_and_missing_entity(hass: Ho
     result = await hass.config_entries.options.async_configure(result["flow_id"], _valid_options_input() | {CONF_BATTERY_FULL_TIME_ENTITY_ID: "sensor.battery_full_time"})
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": "invalid_timestamp_entity"}
+
+    hass.states.async_set("sensor.battery_runtime", "830", {"unit_of_measurement": "W"})
+    result = await hass.config_entries.options.async_init(mock_entry.entry_id)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], _valid_options_input() | {CONF_BATTERY_RUNTIME_ENTITY_ID: "sensor.battery_runtime"})
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "invalid_duration_entity"}
 
     result = await hass.config_entries.options.async_init(mock_entry.entry_id)
     result = await hass.config_entries.options.async_configure(result["flow_id"], _valid_options_input() | {CONF_CLIMATE_ENTITY_ID: "climate.missing"})
