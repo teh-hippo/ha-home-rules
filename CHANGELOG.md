@@ -1,6 +1,33 @@
 # CHANGELOG
 
 
+## v7.4.0 (2026-12-16)
+
+### Bug Fixes
+
+- **ci**: Pin a Python version supported by releases
+  ([`55b49fe`](https://github.com/teh-hippo/ha-home-rules/commit/55b49feafe0a7d51f68c2c87bdc7ed814b0479c4))
+
+### Chores
+
+- **deps**: Lock file maintenance
+  ([`0e42d2c`](https://github.com/teh-hippo/ha-home-rules/commit/0e42d2c745b690b10e7f6b39c288a0bd7441d2bb))
+
+- **deps**: Lock file maintenance
+  ([`c3f2a2f`](https://github.com/teh-hippo/ha-home-rules/commit/c3f2a2fee8e9b8dabe1ee826e65612f35d726028))
+
+- **deps**: Update python docker tag to v3.15.3
+  ([`2b40be6`](https://github.com/teh-hippo/ha-home-rules/commit/2b40be69a1e69a78be038c5543ddac7c36a645a4))
+
+- **deps**: Update softprops/action-gh-release digest to 76df9a0
+  ([`b7c07f1`](https://github.com/teh-hippo/ha-home-rules/commit/b7c07f16eee0f77eeff51b57745fcb4ebd8b3a26))
+
+### Features
+
+- Show battery charge ETA while cooling waits
+  ([`6931ab2`](https://github.com/teh-hippo/ha-home-rules/commit/6931ab2d228f25b0541c6bac68448160bb301bf4))
+
+
 ## v7.3.0 (2026-12-11)
 
 ### Features
