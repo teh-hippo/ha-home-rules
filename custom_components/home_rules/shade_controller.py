@@ -645,17 +645,24 @@ class ShadeController:
             self.manual_overrides[eid] = win
         await self.coordinator.async_run_shade_evaluation(f"settle:{eid}")
 
+    def _curtains_to_close(self) -> tuple[bool, bool]:
+        if self.last_result.phase not in (ShadePhase.MANUAL, ShadePhase.DEFERRED):
+            return False, False
+        result = self.recommended_result
+        m_need = result.morning_wants_shade and (m_cur := self.cover_position(self.morning_cover_entity_id)) is not None and m_cur >= 1
+        a_need = result.afternoon_wants_shade and (a_cur := self.cover_position(self.afternoon_cover_entity_id)) is not None and a_cur >= 1
+        return m_need, a_need
+
+    def curtains_should_close(self) -> bool:
+        return not self.shade_hold_active() and self.coordinator.confirmed_home and any(self._curtains_to_close())
+
     def recommendation(self) -> str | None:
         if self.shade_hold_active() or not self.coordinator.confirmed_home:
             return None
         if self.restore_prompt_transition and dt_util.utcnow().timestamp() < self.restore_prompt_expires_at:
             names = ", ".join(self.cover_name(eid) for eid in self.restore_prompt_covers)
             return f"Recommend: Open {names}" if names else None
-        if self.last_result.phase not in (ShadePhase.MANUAL, ShadePhase.DEFERRED):
-            return None
-        result = self.recommended_result
-        m_need = result.morning_wants_shade and (m_cur := self.cover_position(self.morning_cover_entity_id)) is not None and m_cur >= 1
-        a_need = result.afternoon_wants_shade and (a_cur := self.cover_position(self.afternoon_cover_entity_id)) is not None and a_cur >= 1
+        m_need, a_need = self._curtains_to_close()
         if m_need and a_need:
             return "Recommend: Close both curtains"
         if m_need:

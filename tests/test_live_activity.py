@@ -82,6 +82,25 @@ async def test_automatic_activity_omits_stop_conditions_but_keeps_shade(hass, in
     assert candidate.payload["message"] == "Recommend: Close curtain"
 
 
+async def test_curtain_glyph_change_updates_immediately(hass, init_integration) -> None:
+    from copy import deepcopy
+
+    from custom_components.home_rules.notification_controller import ActivityCandidate, LiveActivityState
+
+    entry = await init_integration()
+    notifications = entry.runtime_data._notifications
+    home = entry.runtime_data._read_evaluation_inputs(dt_util.utcnow())
+    payload = notifications._payload("Battery wait", "wait", notifications.metrics_text(home, curtains=True), "mdi:x", "#000", 0.8)
+    now = dt_util.utcnow().timestamp()
+    state = LiveActivityState(phase="active", kind="warm_prompt", episode="warm_prompt", attempted_payload=payload, last_attempted_at=now)
+    cleared = deepcopy(payload)
+    cleared["data"]["critical_text"] = notifications.metrics_text(home)
+    with patch.object(notifications, "send", return_value=True) as send:
+        await notifications._update_candidate("notify.mobile_app_test", state, ActivityCandidate("warm_prompt", "warm_prompt", cleared), now + 1)
+    send.assert_awaited_once()
+    assert not state.attempted_payload["data"]["critical_text"].startswith("🪟")
+
+
 async def test_running_activity_and_decision_share_battery_status(hass, init_integration, virtual_climates, register_mobile_app, freezer) -> None:
     from custom_components.home_rules.const import CONF_BATTERY_FULL_TIME_ENTITY_ID, CONF_BATTERY_POWER_ENTITY_ID, CONF_BATTERY_RUNTIME_ENTITY_ID
 
@@ -402,6 +421,7 @@ async def test_timer_keeps_yellow_title_draining_progress_and_completion_clears_
     assert calls[-1].data["data"]["progress_max"] == 3600
     assert calls[-1].data["data"]["progress_bar_direction"] == "decreasing"
     assert "Recommend: Close the verandah curtain" in calls[-1].data["message"]
+    assert calls[-1].data["data"]["critical_text"] == "🪟 26°C · unknown"
 
     # Room cools below comfort threshold -> stays 'Timer' in yellow, silent metric/progress update after interval.
     freezer.tick(timedelta(minutes=15))
@@ -412,6 +432,11 @@ async def test_timer_keeps_yellow_title_draining_progress_and_completion_clears_
     assert last_call["data"]["notification_icon_color"] == "#F9A825"
     assert last_call["data"]["silent"] is True
     assert (last_call["data"]["progress"], last_call["data"]["progress_max"]) == (900, 3600)
+    assert last_call["data"]["critical_text"] == "🪟 23°C · unknown"
+
+    hass.states.async_set("cover.verandah", "closed", {"current_position": 0, "friendly_name": "Verandah"})
+    await hass.services.async_call("button", "press", {"entity_id": "button.home_rules_evaluate_now"}, blocking=True)
+    assert calls[-1].data["data"]["critical_text"] == "23°C · unknown"
 
     # Stop aircon, break climate + temperature sensors, then after 5 min expiry still clears cleanly.
     hass.states.async_set("climate.test", "off")

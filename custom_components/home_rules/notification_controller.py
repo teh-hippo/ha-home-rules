@@ -20,6 +20,7 @@ _START_HANDSHAKE_SECONDS = 30.0
 _START_RETRY_SECONDS = 300.0
 _MAX_START_ATTEMPTS = 2
 _MAX_CLEAR_AGE_SECONDS = 12 * 3600.0
+_CURTAIN_GLYPH = "🪟"
 
 
 @dataclass(slots=True)
@@ -189,7 +190,7 @@ class NotificationController:
         shade_rec = coord._shade.recommendation()
         shade_active = bool(shade_rec and coord.automatic_sun_shading and coord._shade.phase in (ShadePhase.MANUAL, ShadePhase.DEFERRED))
         shade_episode = f"shade:{coord._shade.phase.value}:{shade_rec}" if shade_active else None
-        metrics = self.metrics_text(home)
+        metrics = self.metrics_text(home, curtains=coord._shade.curtains_should_close())
         candidates: list[ActivityCandidate] = []
 
         if home.aircon_mode not in (AirconMode.OFF, AirconMode.UNKNOWN):
@@ -510,7 +511,7 @@ class NotificationController:
         if live_message:
             result.pop("message", None)
         if isinstance(data := result.get("data"), dict):
-            data.pop("critical_text", None)
+            data["critical_text"] = str(data.get("critical_text", "")).startswith(_CURTAIN_GLYPH)
             data.pop("progress", None)
         return result
 
@@ -576,8 +577,10 @@ class NotificationController:
         }
 
     @staticmethod
-    def metrics_text(home: HomeInput) -> str:
+    def metrics_text(home: HomeInput, *, curtains: bool = False) -> str:
         temp = f"{home.temperature:g}°C" if home.temperature_available and home.temperature is not None else "unknown"
+        if curtains:
+            temp = f"{_CURTAIN_GLYPH} {temp}"
         if home.battery_soc is None:
             return f"{temp} · unknown"
         glyph = "🪫" if home.battery_soc < 50 else "🔋︎"
