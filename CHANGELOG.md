@@ -1,6 +1,19 @@
 # CHANGELOG
 
 
+## v7.6.0 (2026-12-18)
+
+### Chores
+
+- **deps**: Lock file maintenance
+  ([`fcfd7ae`](https://github.com/teh-hippo/ha-home-rules/commit/fcfd7aef735d19cedf65edb19ea919e41df5e990))
+
+### Features
+
+- Show curtain status in Live Activity
+  ([`18359db`](https://github.com/teh-hippo/ha-home-rules/commit/18359dbcfa159888c4e6ae90e57f7bdf3751381a))
+
+
 ## v7.5.0 (2026-12-16)
 
 ### Features
