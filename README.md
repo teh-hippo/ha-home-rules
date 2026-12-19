@@ -101,6 +101,8 @@ Home Rules reads `sun.sun`, closes the relevant curtain, hands over during the o
 
 **Temperature Shade Curtains** (`None`, `Morning`, `Afternoon`, `Both`) optionally gates closing and mid-arc reopening per curtain using **Comfort Temperature** and **Curtain Re-open Offset** (`Comfort Temperature - offset`).
 Unselected curtains follow the sun arc directly.
+Select an optional **Outdoor weather entity** in Solar Shading options to require the outdoor temperature to be above the configured cutoff (default **25 °C**) before starting a new temperature-driven close.
+Missing or unavailable outdoor readings block new temperature-driven closes but do not affect reopening or cancel a close already underway.
 Automatic closing still runs when no one is home; automatic reopening waits for confirmed home occupancy while the sun remains above the horizon, and clears pending reopens at sunset so arriving after dark never opens curtains.
 
 Manual cover changes override automatic shading for that curtain's active sun window.

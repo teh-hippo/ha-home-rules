@@ -180,8 +180,10 @@ async def test_options_flow_updates_values_shade_section_and_drops_stale_keys(ha
         CONF_REACTIVATE_DELAY_MINUTES,
         CONF_SHADE_AFTERNOON_COVER_ENTITY_ID,
         CONF_SHADE_MORNING_COVER_ENTITY_ID,
+        CONF_SHADE_OUTDOOR_THRESHOLD,
         CONF_SHADE_ROOM_IN_USE_ENTITY_ID,
         CONF_SHADE_SECTION,
+        CONF_SHADE_WEATHER_ENTITY_ID,
         CONF_SOLAR_RECOVERY_FORECAST_CONFIG_ENTRY_ID,
         CONF_SOLAR_RUN_ON_MINUTES,
     )
@@ -198,6 +200,7 @@ async def test_options_flow_updates_values_shade_section_and_drops_stale_keys(ha
     hass.states.async_set("cover.verandah", "open")
     hass.states.async_set("cover.backyard", "open")
     hass.states.async_set("light.dream_tv", "off")
+    hass.states.async_set("weather.outside", "sunny")
     hass.config_entries.async_update_entry(mock_entry, options={"temperature_threshold": 24.0, "humidity_threshold": 65.0})
 
     result = await hass.config_entries.options.async_init(mock_entry.entry_id)
@@ -214,11 +217,15 @@ async def test_options_flow_updates_values_shade_section_and_drops_stale_keys(ha
             CONF_SHADE_MORNING_COVER_ENTITY_ID: "cover.verandah",
             CONF_SHADE_AFTERNOON_COVER_ENTITY_ID: "cover.backyard",
             CONF_SHADE_ROOM_IN_USE_ENTITY_ID: "light.dream_tv",
+            CONF_SHADE_WEATHER_ENTITY_ID: "weather.outside",
+            CONF_SHADE_OUTDOOR_THRESHOLD: 27.0,
         },
     }
     result = await hass.config_entries.options.async_configure(result["flow_id"], user_input)
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"][CONF_SHADE_ROOM_IN_USE_ENTITY_ID] == "light.dream_tv"
+    assert result["data"][CONF_SHADE_WEATHER_ENTITY_ID] == "weather.outside"
+    assert result["data"][CONF_SHADE_OUTDOOR_THRESHOLD] == 27.0
     assert result["data"][CONF_BATTERY_FULL_TIME_ENTITY_ID] == "sensor.battery_full_time"
     assert result["data"][CONF_BATTERY_RUNTIME_ENTITY_ID] == "sensor.battery_runtime"
     assert CONF_SHADE_SECTION not in result["data"]
@@ -230,6 +237,7 @@ async def test_options_flow_updates_values_shade_section_and_drops_stale_keys(ha
     result = await hass.config_entries.options.async_configure(result["flow_id"], _valid_options_input())
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"][CONF_SHADE_MORNING_COVER_ENTITY_ID] == "cover.verandah"
+    assert result["data"][CONF_SHADE_OUTDOOR_THRESHOLD] == 27.0
     await hass.async_block_till_done()
 
 

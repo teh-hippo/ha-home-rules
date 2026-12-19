@@ -1,17 +1,20 @@
 from collections import deque
 from collections.abc import Mapping
 from contextlib import suppress
+from dataclasses import replace
 from datetime import date, datetime, time, timedelta
 from functools import partial
 from math import isfinite
 from typing import TYPE_CHECKING, Any
 
-from homeassistant.const import STATE_OFF, STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.components.weather.const import ATTR_WEATHER_TEMPERATURE, ATTR_WEATHER_TEMPERATURE_UNIT
+from homeassistant.const import STATE_OFF, STATE_UNAVAILABLE, STATE_UNKNOWN, UnitOfTemperature
 from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.sun import get_astral_observer
 from homeassistant.util import dt as dt_util
+from homeassistant.util.unit_conversion import TemperatureConverter
 
 from . import const as c
 from .shade_rules import ShadeInput, ShadePhase, ShadeResult, ShadeTarget, shade
@@ -77,6 +80,10 @@ class ShadeController:
     @property
     def shade_hold_entity_id(self) -> str:
         return self._opt(c.CONF_SHADE_ROOM_IN_USE_ENTITY_ID)
+
+    @property
+    def weather_entity_id(self) -> str:
+        return self._opt(c.CONF_SHADE_WEATHER_ENTITY_ID)
 
     @property
     def phase(self) -> ShadePhase:
@@ -161,7 +168,9 @@ class ShadeController:
     def subscribe(self) -> None:
         if self.morning_cover_entity_id and self.afternoon_cover_entity_id:
             temp_eid = self.coordinator._inputs.optional_entity_id(c.CONF_TEMPERATURE_ENTITY_ID)
-            entities = [eid for eid in (c.SUN_ENTITY_ID, self.morning_cover_entity_id, self.afternoon_cover_entity_id, self.shade_hold_entity_id, temp_eid) if eid]
+            entities = [
+                eid for eid in (c.SUN_ENTITY_ID, self.morning_cover_entity_id, self.afternoon_cover_entity_id, self.shade_hold_entity_id, temp_eid, self.weather_entity_id) if eid
+            ]
             self._unsub = async_track_state_change_event(self.coordinator.hass, list(dict.fromkeys(entities)), self.handle_change)
         self._schedule_evening_boundary()
         self._schedule_prompt_expiry()
@@ -296,6 +305,22 @@ class ShadeController:
             return val if isfinite(val) else None
         return None
 
+    def _outdoor_close_block(self) -> str | None:
+        if not (entity_id := self.weather_entity_id):
+            return None
+        state = self.coordinator.hass.states.get(entity_id)
+        if state is not None and state.state not in _UNAVAILABLE:
+            with suppress(TypeError, ValueError):
+                value = TemperatureConverter.convert(
+                    float(state.attributes.get(ATTR_WEATHER_TEMPERATURE, "nan")),
+                    state.attributes.get(ATTR_WEATHER_TEMPERATURE_UNIT, self.coordinator.hass.config.units.temperature_unit),
+                    UnitOfTemperature.CELSIUS,
+                )
+                if isfinite(value):
+                    threshold = float(self.coordinator.config_entry.options.get(c.CONF_SHADE_OUTDOOR_THRESHOLD, c.DEFAULT_SHADE_OUTDOOR_THRESHOLD))
+                    return None if value > threshold else f"outdoor temperature not above {threshold:g} °C"
+        return "outdoor temperature unavailable"
+
     def _cover_window(self, eid: str, phase: ShadePhase) -> str | None:
         if eid == self.morning_cover_entity_id and phase in (ShadePhase.MORNING, ShadePhase.AFTERNOON_OVERLAP):
             return "morning"
@@ -380,8 +405,18 @@ class ShadeController:
                 hold_blocked: list[str] = []
                 home_blocked: list[str] = []
                 manual_blocked: list[str] = []
-                for eid, wants in ((m_eid, pure_result.morning_wants_shade), (a_eid, pure_result.afternoon_wants_shade)):
+                outdoor_block = self._outdoor_close_block() if self.temperature_target is not c.ShadeTemperatureTarget.NONE else None
+                outdoor_blocked: set[str] = set()
+                for eid, wants, gated in (
+                    (m_eid, pure_result.morning_wants_shade, self.temperature_target in (c.ShadeTemperatureTarget.MORNING, c.ShadeTemperatureTarget.BOTH)),
+                    (a_eid, pure_result.afternoon_wants_shade, self.temperature_target in (c.ShadeTemperatureTarget.AFTERNOON, c.ShadeTemperatureTarget.BOTH)),
+                ):
                     if wants:
+                        pending = self.expected_positions.get(eid)
+                        if outdoor_block and gated:
+                            if not (pending and pending[0] == 0 and pending[1] > now_ts) and (self.cover_position(eid) != 0 or (pending and pending[0] == 100)):
+                                outdoor_blocked.add(eid)
+                            continue
                         if eid in self.manual_overrides:
                             manual_blocked.append(eid)
                         elif shade_hold_active:
@@ -417,6 +452,13 @@ class ShadeController:
                     final_phase, final_reason = ShadePhase.MANUAL, "Manual curtain choice retained"
                 else:
                     final_phase, final_reason = pure_result.phase, pure_result.reason
+                if outdoor_blocked:
+                    final_reason = f"{final_reason}; {outdoor_block}"
+                    self.recommended_result = replace(
+                        pure_result,
+                        morning_wants_shade=pure_result.morning_wants_shade and m_eid not in outdoor_blocked,
+                        afternoon_wants_shade=pure_result.afternoon_wants_shade and a_eid not in outdoor_blocked,
+                    )
                 result = ShadeResult(
                     final_phase,
                     final_reason,
@@ -590,9 +632,13 @@ class ShadeController:
     @callback
     def handle_change(self, event: Event[EventStateChangedData]) -> None:
         old, new = event.data["old_state"], event.data["new_state"]
+        eid = event.data["entity_id"]
+        if eid == self.weather_entity_id:
+            if self.temperature_target is not c.ShadeTemperatureTarget.NONE:
+                self.coordinator._spawn_task(self.coordinator.async_run_shade_evaluation(f"state:{eid}"), f"home_rules shade {eid}")
+            return
         if old is None or new is None or old == new:
             return
-        eid = event.data["entity_id"]
         temp_eid = self.coordinator._inputs.optional_entity_id(c.CONF_TEMPERATURE_ENTITY_ID)
         if eid == temp_eid and eid not in (self.morning_cover_entity_id, self.afternoon_cover_entity_id, self.shade_hold_entity_id):
             if self.temperature_target is c.ShadeTemperatureTarget.NONE:

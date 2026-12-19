@@ -22,6 +22,7 @@ _DOMAIN_RULES: dict[str, tuple[tuple[str, ...], str]] = {
     c.CONF_SHADE_MORNING_COVER_ENTITY_ID: (("cover",), "invalid_shade_entity"),
     c.CONF_SHADE_AFTERNOON_COVER_ENTITY_ID: (("cover",), "invalid_shade_entity"),
     c.CONF_SHADE_ROOM_IN_USE_ENTITY_ID: (_SHADE_HOLD_DOMAINS, "invalid_shade_entity"),
+    c.CONF_SHADE_WEATHER_ENTITY_ID: (("weather",), "invalid_shade_entity"),
     c.CONF_BATTERY_FULL_TIME_ENTITY_ID: (("sensor",), "invalid_timestamp_entity"),
     c.CONF_BATTERY_RUNTIME_ENTITY_ID: (("sensor",), "invalid_duration_entity"),
 }
@@ -61,6 +62,7 @@ _ENTITY_SPECS: dict[str, tuple[str | list[str], str | None]] = {
     c.CONF_SHADE_MORNING_COVER_ENTITY_ID: ("cover", None),
     c.CONF_SHADE_AFTERNOON_COVER_ENTITY_ID: ("cover", None),
     c.CONF_SHADE_ROOM_IN_USE_ENTITY_ID: (list(_SHADE_HOLD_DOMAINS), None),
+    c.CONF_SHADE_WEATHER_ENTITY_ID: ("weather", None),
 }
 _NUMBER_FIELDS = (
     (c.CONF_AIRCON_TIMER_DURATION, c.DEFAULT_AIRCON_TIMER_DURATION, _num_sel(1, 180, 1, "min")),
@@ -151,7 +153,7 @@ class HomeRulesOptionsFlow(OptionsFlowWithReload):
             if c.CONF_SHADE_SECTION in submitted:
                 shade_values = dict(submitted.pop(c.CONF_SHADE_SECTION, {}))
             else:
-                shade_values = {k: self.config_entry.options[k] for k in c.SHADE_ENTITY_KEYS if k in self.config_entry.options}
+                shade_values = {k: self.config_entry.options[k] for k in (*c.SHADE_ENTITY_KEYS, c.CONF_SHADE_OUTDOOR_THRESHOLD) if k in self.config_entry.options}
             shade_keys = [k for k in c.SHADE_ENTITY_KEYS if shade_values.get(k)]
             submitted.update(shade_values)
         errors = (
@@ -199,5 +201,9 @@ class HomeRulesOptionsFlow(OptionsFlowWithReload):
         schema[vol.Optional(c.CONF_FULL_STATUS_NOTIFICATION_SERVICES, default=list(cur.get(c.CONF_FULL_STATUS_NOTIFICATION_SERVICES, [])))] = selector.SelectSelector(
             selector.SelectSelectorConfig(options=notify_options, multiple=True)
         )
-        schema[vol.Optional(c.CONF_SHADE_SECTION)] = section(vol.Schema({_opt(k): _sel(k) for k in c.SHADE_ENTITY_KEYS}))
+        shade_schema: dict[Any, Any] = {_opt(k): _sel(k) for k in c.SHADE_ENTITY_KEYS}
+        shade_schema[vol.Required(c.CONF_SHADE_OUTDOOR_THRESHOLD, default=cur.get(c.CONF_SHADE_OUTDOOR_THRESHOLD, c.DEFAULT_SHADE_OUTDOOR_THRESHOLD))] = _num_sel(
+            -30, 60, 0.5, "°C"
+        )
+        schema[vol.Optional(c.CONF_SHADE_SECTION)] = section(vol.Schema(shade_schema))
         return self.async_show_form(step_id="init", data_schema=vol.Schema(schema), errors=errors)

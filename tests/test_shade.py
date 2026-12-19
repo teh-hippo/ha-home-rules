@@ -354,6 +354,33 @@ async def test_shade_arc_time_recalculates_and_validates(hass, init_integration,
     assert ZoneInfo("Australia/Sydney") is not None
 
 
+@pytest.mark.parametrize(("options", "boundary"), [({}, 77), ({"shade_outdoor_threshold": 20.0}, 68)])
+async def test_outdoor_temperature_gates_new_closes_only(hass, init_integration, virtual_covers, options, boundary) -> None:
+    await virtual_covers("Verandah", "Backyard")
+    _set_shade_states(hass)
+    entry = await init_integration(temperature="24.5", options=_shade_options(shade_weather_entity_id="weather.outside", **options))
+    await hass.services.async_call("select", "select_option", {"entity_id": "select.home_rules_control_mode", "option": "automatic"}, blocking=True)
+    await hass.services.async_call("select", "select_option", {"entity_id": "select.home_rules_temperature_shade_curtains", "option": "both"}, blocking=True)
+    await hass.services.async_call("switch", "turn_on", {"entity_id": "switch.home_rules_automatic_sun_shading"}, blocking=True)
+
+    assert hass.states.get("cover.verandah").attributes["current_position"] == 100
+    assert "outdoor temperature unavailable" in entry.runtime_data._shade.last_result.reason
+    hass.states.async_set("weather.outside", "sunny", {"temperature": boundary, "temperature_unit": "°F"})
+    await hass.async_block_till_done()
+    assert hass.states.get("cover.verandah").attributes["current_position"] == 100
+    assert "outdoor temperature not above" in entry.runtime_data._shade.last_result.reason
+
+    hass.states.async_set("weather.outside", "sunny", {"temperature": boundary + 1, "temperature_unit": "°F"})
+    await hass.async_block_till_done()
+    assert hass.states.get("cover.verandah").attributes["current_position"] == 0
+    hass.states.async_set("weather.outside", "sunny", {"temperature": boundary - 1, "temperature_unit": "°F"})
+    await hass.async_block_till_done()
+    assert hass.states.get("cover.verandah").attributes["current_position"] == 0
+    hass.states.async_set("sensor.temperature", "22.0", {"unit_of_measurement": "°C"})
+    await hass.async_block_till_done()
+    assert hass.states.get("cover.verandah").attributes["current_position"] == 100
+
+
 async def test_per_curtain_temperature_hysteresis_and_independent_manual_override(hass, init_integration, virtual_covers, freezer) -> None:
     await virtual_covers("Verandah", "Backyard")
     _set_shade_states(hass, azimuth=80, rising=True, shade_hold="off", occupancy="1")

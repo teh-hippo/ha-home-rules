@@ -67,11 +67,19 @@
           "solar_run_on_minutes": "Solar run-on allowance (minutes)",
           "smoothing_window": "Solar smoothing window (minutes)",
           "grid_invert": "Grid sensor reports export as positive (invert sign)",
-          "full_status_notification_services": "Home Comfort Live Activity recipients",
-          "solar_shading": "Solar Shading",
-          "morning_cover_entity_id": "Morning curtain",
-          "afternoon_cover_entity_id": "Afternoon curtain",
-          "room_in_use_entity_id": "Shade hold light (optional)"
+          "full_status_notification_services": "Home Comfort Live Activity recipients"
+        },
+        "sections": {
+          "solar_shading": {
+            "name": "Solar Shading",
+            "data": {
+              "morning_cover_entity_id": "Morning curtain",
+              "afternoon_cover_entity_id": "Afternoon curtain",
+              "room_in_use_entity_id": "Shade hold light (optional)",
+              "shade_weather_entity_id": "Outdoor weather entity (optional)",
+              "shade_outdoor_threshold": "Outdoor temperature must be above (°C)"
+            }
+          }
         }
       }
     }
