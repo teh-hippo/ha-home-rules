@@ -1,6 +1,19 @@
 # CHANGELOG
 
 
+## v7.7.0 (2026-12-19)
+
+### Chores
+
+- **deps**: Lock file maintenance
+  ([`b0f5920`](https://github.com/teh-hippo/ha-home-rules/commit/b0f592096f83a2281162cc9ee09964e0a0038437))
+
+### Features
+
+- Add outdoor temperature cutoff for curtain closing
+  ([`785cb3a`](https://github.com/teh-hippo/ha-home-rules/commit/785cb3a223ff955517d20308ba28715424517480))
+
+
 ## v7.6.0 (2026-12-18)
 
 ### Chores
