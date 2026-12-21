@@ -1,6 +1,25 @@
 # CHANGELOG
 
 
+## v7.7.1 (2026-12-21)
+
+### Build System
+
+- **renovate**: Cap .python-version below 3.15 as well
+  ([`3a893a5`](https://github.com/teh-hippo/ha-home-rules/commit/3a893a5984092ed08b6b75ea96cf20f5297e9305))
+
+### Chores
+
+- **deps**: Lock file maintenance
+  ([`cc0fc28`](https://github.com/teh-hippo/ha-home-rules/commit/cc0fc28e2a094f8c401033e00cbbbc1cc2f2fcd9))
+
+- **deps**: Lock file maintenance
+  ([`9eac46f`](https://github.com/teh-hippo/ha-home-rules/commit/9eac46f257c7a2aaaa442c63ee0b5b3019ead058))
+
+- **deps**: Update softprops/action-gh-release digest to b8fc24e
+  ([`08be1ab`](https://github.com/teh-hippo/ha-home-rules/commit/08be1ab0227e2fcc266a6102473b14a321618a9d))
+
+
 ## v7.7.0 (2026-12-19)
 
 ### Chores
