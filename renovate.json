@@ -3,9 +3,8 @@
   "extends": ["github>teh-hippo/common-repo-configs//renovate/default.json5"],
   "packageRules": [
     {
-      "description": "Keep the project Python requirement on the supported 3.14 runtime used by development and CI.",
-      "matchManagers": ["pep621"],
-      "matchDepTypes": ["requires-python"],
+      "description": "Keep the project Python requirement and .python-version on the supported 3.14 runtime used by development, CI and releases.",
+      "matchManagers": ["pep621", "pyenv"],
       "matchPackageNames": ["python"],
       "allowedVersions": "<3.15"
     }
